@@ -4,7 +4,9 @@ const el = (t, p = {}, ...h) => { const e = Object.assign(document.createElement
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 // The canvases take their colours from finish.css
 const colour = n => getComputedStyle(document.documentElement).getPropertyValue('--' + n).trim();
-const [INK, SIGNAL, ON_SIGNAL, SCREEN, RAISED, UNLIT, PALE, LIT, ON_LIT] = ['ink', 'signal', 'on-signal', 'screen', 'screen-raised', 'screen-off', 'screen-ink', 'lit', 'on-lit'].map(colour);
+const [INK, SCREEN, PALE, LIT, ON_LIT, HOVER] = ['ink', 'screen', 'screen-ink', 'lit', 'on-lit', 'hover'].map(colour);
+// Knobs, waveforms and lit edges are printed in dots over the page. Without WebGL2 it prints nothing, and plain shapes stay in their place.
+const presses = [...document.querySelectorAll('.gd')].map(Halftone), print = () => presses.forEach(p => p.update()), printed = () => $('panel').classList.contains('printed');
 const MODES = ['Sample', 'Multi', 'Kit', 'Grain'];
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'], noteName = n => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 2);
 // One basic shape per source: a disc, a stack of bars, four squares, a field of dots
@@ -129,16 +131,16 @@ const resetValue = p => { if (lockable(p)) { steps[sel].l = steps[sel].l.filter(
 const patternChanged = () => { send({ t: 'steps', l: wireSteps() }); drawSteps(); save(); };
 
 // ---------- Controls
-const DOTS = 21, dotAt = i => { const t = -2.4 + 4.8 * i / (DOTS - 1); return `cx="${(28 + 25 * Math.sin(t)).toFixed(1)}" cy="${(28 - 25 * Math.cos(t)).toFixed(1)}"`; };
+const DOTS = 21, dotAt = i => { const t = -2.4 + 4.8 * i / (DOTS - 1); return [1, 2].map(k => { const r = k > 1 ? 27.5 : 23; return `x${k}="${(28 + r * Math.sin(t)).toFixed(1)}" y${k}="${(28 - r * Math.cos(t)).toFixed(1)}"`; }).join(' '); };
 let live = [];
 function wheel({ name, read, onPick, norm, value, format, reset, bipolar = 0, locked = () => false }) {
-  const box = el('div', { className: 'm' }), b = el('b'), i = el('i'), dial = el('div', { className: 'dial', innerHTML: `<svg viewBox="0 0 56 56">${each(DOTS, i => `<circle ${dotAt(i)} r="1.5"/>`)}</svg><s></s><span><u></u></span>` });
-  const marks = [...dial.querySelectorAll('circle')], t = dial.querySelector('span'); Object.entries({ role: 'slider', tabindex: 0, 'aria-valuemin': 0, 'aria-valuemax': 100 }).forEach(([k, v]) => dial.setAttribute(k, v));
+  const box = el('div', { className: 'm' }), b = el('b'), i = el('i'), dial = el('div', { className: 'dial', innerHTML: `<svg viewBox="0 0 56 56">${each(DOTS, i => `<line ${dotAt(i)}/>`)}</svg><s></s><span><u></u></span>` });
+  const marks = [...dial.querySelectorAll('line')], t = dial.querySelector('span'); Object.entries({ role: 'slider', tabindex: 0, 'aria-valuemin': 0, 'aria-valuemax': 100 }).forEach(([k, v]) => dial.setAttribute(k, v));
   box.append(dial, i, b); let ult;
   const update = () => {
     const v = read(), lk = locked(), n = norm(v), s = format(v), k = s + n + lk + name() + sel; if (k === ult) return; ult = k;
     const lo = Math.min(n, bipolar) - .01, hi = Math.max(n, bipolar) + .01; marks.forEach((m, i) => m.setAttribute('class', i / (DOTS - 1) >= lo && i / (DOTS - 1) <= hi ? 'on' : ''));
-    t.style.transform = `rotate(${(-2.4 + n * 4.8) * 57.2958}deg)`;
+    dial.gdTurn = (-2.4 + n * 4.8) * 57.2958; t.style.transform = `rotate(${dial.gdTurn}deg)`; dial.classList.toggle('gd-knob', !lk); print();
     b.textContent = s; i.textContent = name().toUpperCase(); box.classList.toggle('lk', lk); dial.setAttribute('aria-label', name()); dial.setAttribute('aria-valuenow', Math.round(n * 100)); dial.setAttribute('aria-valuetext', s);
   };
   let y0, x0, n0, moved, lastTap = 0; const moveTo = n => { onPick(value(clamp(n, 0, 1))); update(); };
@@ -150,14 +152,14 @@ function wheel({ name, read, onPick, norm, value, format, reset, bipolar = 0, lo
   box.update = update; update(); return box;
 }
 function choice(name, options, read, onPick, locked = () => false) {
-  const s = el('select', { className: 'cap', ariaLabel: name() }), wide = options.some(o => o.length > 9) ? ' wide' : '', box = el('div', { className: 'm' + wide }, s, el('i', { textContent: name().toUpperCase() }));
+  const s = el('select', { className: 'cap gd-button', ariaLabel: name() }), wide = options.some(o => o.length > 9) ? ' wide' : '', box = el('div', { className: 'm' + wide }, s, el('i', { textContent: name().toUpperCase() }));
   options.forEach((o, i) => s.append(el('option', { value: i, textContent: o }))); s.onchange = () => { onPick(+s.value); box.update(); };
   box.update = () => { s.value = Math.round(read()); box.classList.toggle('lk', locked()); }; box.update(); return box;
 }
 function control(p) {
   const d = DEFS[p], lk = () => !!lockOf(p); let c;
   if (d.k === 2) c = choice(() => d.s, d.c, () => shown(p), v => writeValue(p, v), lk);
-  else if (d.k === 3) { const b = el('button', { className: 'cap' }); c = el('div', { className: 'm' }, b, el('i', { textContent: d.s.toUpperCase() })); b.onclick = () => { writeValue(p, shown(p) > .5 ? 0 : 1); c.update(); }; c.update = () => { b.textContent = shown(p) > .5 ? 'On' : 'Off'; b.ariaPressed = shown(p) > .5; b.ariaLabel = d.n; c.classList.toggle('lk', lk()); }; c.update(); }
+  else if (d.k === 3) { const b = el('button', { className: 'cap gd-button' }); c = el('div', { className: 'm' }, b, el('i', { textContent: d.s.toUpperCase() })); b.onclick = () => { writeValue(p, shown(p) > .5 ? 0 : 1); c.update(); }; c.update = () => { b.textContent = shown(p) > .5 ? 'On' : 'Off'; b.ariaPressed = shown(p) > .5; b.ariaLabel = d.n; c.classList.toggle('lk', lk()); }; c.update(); }
   else c = wheel({ name: () => labelOf(p), read: () => shown(p), onPick: v => writeValue(p, v), norm: v => toNorm(d, v), value: n => fromNorm(d, n), format: v => readText(p, v), reset: () => resetValue(p), bipolar: d.lo < 0 && d.u !== 'dB' ? toNorm(d, 0) : 0, locked: lk });
   if (!d.lock) c.classList.add('free'); live.push(c); return c;
 }
@@ -175,7 +177,7 @@ function groups() {
 function rebuild() { live = []; $('controls').replaceChildren(...groups().map(([t, c, ps]) => { const s = el('section', {}, el('h2', { textContent: t.toUpperCase() }), el('div', { className: 'grid' }, ...ps.map(control))); s.style.setProperty('--c', c); return s; })); if (tab === 4) $('controls').append(patternPanel()); drawBar(); }
 const GEN_HELP = [() => 'Choose what to generate, or press New idea to do it all.', kit => (kit ? 'Keeps your rhythm and moves it to other pads.' : 'Keeps your rhythm and writes the melody, in the scale.') + ' With an empty pattern it makes the rhythm too.', kit => kit ? 'Plays the eight pads, each one in its usual places of the bar.' : 'Writes the rhythm and keeps your notes.', () => 'Keeps your pattern and varies accents, repeats, lengths, timing, cutoff, pan and delay.', () => 'Rhythm, notes and variations at once.'];
 function patternPanel() {
-  const help = el('p'), write = el('button', { className: 'cap', textContent: 'Write to pattern', onclick: writeGenerated }), box = el('section', { className: 'panel' }, el('h2', { textContent: 'PATTERN' }), el('div', { className: 'row' }, el('button', { className: 'cap', textContent: 'New idea', onclick: newIdea }), write), help, el('p', { textContent: 'Change sets how many steps are new on each pass: at 0 % the pattern stays, at 100 % it never repeats. The same seed always plays the same.' }));
+  const help = el('p'), write = el('button', { className: 'cap gd-button', textContent: 'Write to pattern', onclick: writeGenerated }), box = el('section', { className: 'panel' }, el('h2', { textContent: 'PATTERN' }), el('div', { className: 'row' }, el('button', { className: 'cap gd-button', textContent: 'New idea', onclick: newIdea }), write), help, el('p', { textContent: 'Change sets how many steps are new on each pass: at 0 % the pattern stays, at 100 % it never repeats. The same seed always plays the same.' }));
   box.style.setProperty('--c', 4); box.update = () => { help.textContent = GEN_HELP[V[ix.gen] | 0](mode() === 2); write.disabled = !generating(); }; box.update(); live.push(box); return box;
 }
 function newIdea() { if (!generating()) setValue(ix.gen, 4); setValue(ix.gnseed, 1 + (V[ix.gnseed] + 6 + Math.floor(Math.random() * 980)) % 999); updateAll(); if (!playing) play(); }
@@ -185,26 +187,26 @@ function writeGenerated() {
   notify('Written to the pattern. Every step is yours to edit.', () => { steps = before; setValue(ix.gen, was); patternChanged(); updateAll(); notify(''); });
 }
 const canEdit = () => !rhythmMade() || (notify('The rhythm is being generated. Write it to the pattern to edit it.', writeGenerated, false, 'Write'), false);
-function drawBar() {
+function drawBar() { print();
   $('controls').classList.toggle('ed', sel >= 0); const b = $('bar');
   if (sel < 0) {
-    const pg = el('div', { className: 'seg pages' }, ...[0, 1, 2, 3].map(i => el('button', { className: 'cap', textContent: i * 16 + 1 + '-' + (i * 16 + 16), ariaPressed: i === page, onclick: () => { page = i; drawBar(); drawSteps(); } })));
-    const ed = el('button', { className: 'cap', textContent: 'Edit', ariaPressed: editMode, onclick: () => { editMode = !editMode; drawBar(); } }), va = el('button', { className: 'cap', textContent: 'Clear', onclick: () => { backup = steps; steps = Array.from({ length: 64 }, emptyStep); patternChanged(); notify('Pattern cleared', () => { steps = backup; patternChanged(); notify(''); }); } });
+    const pg = el('div', { className: 'seg pages' }, ...[0, 1, 2, 3].map(i => el('button', { className: 'cap gd-button', textContent: i * 16 + 1 + '-' + (i * 16 + 16), ariaPressed: i === page, onclick: () => { page = i; drawBar(); drawSteps(); } })));
+    const ed = el('button', { className: 'cap gd-button', textContent: 'Edit', ariaPressed: editMode, onclick: () => { editMode = !editMode; drawBar(); } }), va = el('button', { className: 'cap gd-button', textContent: 'Clear', onclick: () => { backup = steps; steps = Array.from({ length: 64 }, emptyStep); patternChanged(); notify('Pattern cleared', () => { steps = backup; patternChanged(); notify(''); }); } });
     b.replaceChildren(...G('bpm slen srate swing').map(control), pg, ed, va); return;
   }
   const s = () => steps[sel] || emptyStep(), c = (k, lo, hi, name, format, reset, ent) => { const r = wheel({ name: () => name, read: () => s()[k], onPick: v => { if (sel < 0) return; s()[k] = ent ? Math.round(v) : v; patternChanged(); }, norm: v => (v - lo) / (hi - lo), value: n => ent ? Math.round(lo + n * (hi - lo)) : lo + n * (hi - lo), format, reset: () => { s()[k] = reset; patternChanged(); }, bipolar: lo < 0 ? .5 : 0 }); live.push(r); return r; };
   const cond = choice(() => 'Condition', CONDS, () => s().c, v => { s().c = v; patternChanged(); });
   b.replaceChildren(el('b', { textContent: 'STEP ' + (sel + 1), className: 'which' }), c('v', 1, 127, 'Velocity', v => '' + v, 100, 1), c('len', .05, 8, 'Length', v => v.toFixed(2), .8), c('r', 1, 8, 'Retrigs', v => 'x' + v, 1, 1), c('m', -.45, .45, 'Microtiming', v => Math.round(v * 100) + ' %', 0), cond,
-    el('button', { className: 'cap', textContent: 'Clear locks', onclick: () => { s().l = []; patternChanged(); rebuild(); } }), el('button', { className: 'cap', textContent: 'Done', ariaPressed: true, onclick: () => selectStep(-1) }));
+    el('button', { className: 'cap gd-button', textContent: 'Clear locks', onclick: () => { s().l = []; patternChanged(); rebuild(); } }), el('button', { className: 'cap gd-button', textContent: 'Done', ariaPressed: true, onclick: () => selectStep(-1) }));
 }
 let backup, noticeTimer;
 function notify(t, act, stay, label) { notice = t; clearTimeout(noticeTimer); if (t && !stay) noticeTimer = setTimeout(() => { notice = ''; showNotice(); }, act ? 8000 : 4000); showNotice(act, label); }
-function showNotice(d, label = 'Undo') { const a = $('notice'); a.textContent = notice || (sel >= 0 ? 'Move a control to change it only on this step.' + (mode() === 2 ? '' : ' Play a key to change the note.') : ''); if (d) a.append(' ', el('button', { className: 'cap', textContent: label, onclick: d })); }
+function showNotice(d, label = 'Undo') { const a = $('notice'); a.textContent = notice || (sel >= 0 ? 'Move a control to change it only on this step.' + (mode() === 2 ? '' : ' Play a key to change the note.') : ''); if (d) a.append(' ', el('button', { className: 'cap gd-button', textContent: label, onclick: d })); }
 
 // ---------- Sequencer
-const cells = Array.from({ length: 16 }, (_, i) => { const b = el('button', { className: 'cap' }); let t, longPress;
-  b.onpointerdown = () => { longPress = false; t = setTimeout(() => { longPress = true; selectStep(i + page * 16); }, 380); }; for (const e of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(e, () => clearTimeout(t));
-  b.oncontextmenu = e => e.preventDefault(); b.onclick = () => { if (longPress) { longPress = false; return; } const n = i + page * 16; editMode || sel >= 0 ? selectStep(sel === n ? -1 : n) : toggleStep(n); }; $('steps').append(b); return b; });
+const cells = Array.from({ length: 16 }, (_, i) => { const b = el('button'); let t, longPress, since = 0;
+  b.onpointerdown = e => { longPress = false; since = e.timeStamp; t = setTimeout(() => { longPress = true; selectStep(i + page * 16); }, 380); }; for (const e of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(e, () => clearTimeout(t));
+  b.oncontextmenu = e => e.preventDefault(); b.onclick = e => { const late = e.detail && e.timeStamp - since > 380; /* a busy page can miss the timer */ clearTimeout(t); if (longPress) { longPress = false; return; } const n = i + page * 16; if (late) return selectStep(n); editMode || sel >= 0 ? selectStep(sel === n ? -1 : n) : toggleStep(n); }; $('steps').append(b); return b; });
 function selectStep(n) { if (n >= 0 && sel < 0 && !canEdit()) return; sel = n; if (n < 0) editMode = false; rebuild(); drawSteps(); showNotice(); dirty = true; }
 function toggleStep(n) {
   if (!canEdit()) return;
@@ -214,9 +216,9 @@ function toggleStep(n) {
 function drawSteps() {
   const kit = mode() === 2, all = shownSteps();
   cells.forEach((b, i) => { const n = i + page * 16, s = all[n], on = kit ? s.n.includes(36 + pad) : s.n.length > 0;
-    b.className = ['cap', on && 'on', kit && !on && s.n.length && 'other', n >= V[ix.slen] && 'out', n === sel && 'sel', playing && n === info[56] && 'now'].filter(Boolean).join(' '); 
-    const h = `<span>${n + 1}</span><em style="--v:${on ? (.6 + .4 * s.v / 127).toFixed(2) : .12}">${on && !kit ? noteName(s.n[0]) + (s.n.length > 1 ? '+' : '') : ''}</em><small>${s.n.length ? (s.c ? CONDS[s.c] + ' ' : '') + (s.r > 1 ? 'x' + s.r : '') : ''}</small>${s.l.length ? '<u></u>' : ''}`; if (b.h !== h) b.innerHTML = b.h = h;
-    b.ariaLabel = `Step ${n + 1}${on ? ', on' : ''}`; b.ariaPressed = null; });
+    b.className = ['cap step gd-step', on && 'on', kit && !on && s.n.length && 'other', n >= V[ix.slen] && 'out', n === sel && 'sel', playing && n === info[56] && 'now'].filter(Boolean).join(' '); 
+    const h = `<span>${n + 1}</span><em style="--v:${on ? (.46 + .24 * s.v / 127).toFixed(2) : .2}">${on && !kit ? noteName(s.n[0]) + (s.n.length > 1 ? '+' : '') : ''}</em><small>${s.n.length ? (s.c ? CONDS[s.c] + ' ' : '') + (s.r > 1 ? 'x' + s.r : '') : ''}</small>${s.l.length ? '<u></u>' : ''}`; if (b.h !== h) b.innerHTML = b.h = h;
+    b.ariaLabel = `Step ${n + 1}${on ? ', on' : ''}`; b.ariaPressed = on; }); print();
 }
 function play() { playing = !playing; send({ t: 'play', on: +playing }); updatePlay(); drawSteps(); }
 function updatePlay() { const b = $('play'); b.innerHTML = `<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" style="vertical-align:middle"><path d="${playing ? 'M4 4h12v12H4z' : 'M5 2.5v15l12-7.5z'}"/></svg>`; b.ariaPressed = playing; b.ariaLabel = playing ? 'Stop the pattern' : 'Play the pattern'; }
@@ -231,13 +233,13 @@ const highlight = (n, s) => $('keys').querySelector(`[data-n="${n}"]`)?.classLis
 let keysWidth = 0;
 function drawKeys() {
   const T = $('keys'), kit = mode() === 2; keysWidth = T.clientWidth; T.className = kit ? 'kit' : ''; $('octs').hidden = kit; T.parentNode.className = kit ? 'nokeys' : ''; keysWidth = T.clientWidth;
-  if (kit) { T.replaceChildren(...bank[2].map((s, i) => { const d = el('div', { className: 'p cap' + (i === pad ? ' sel' : ''), textContent: (s ? s.name : 'Pad ' + (i + 1)).toUpperCase() }); d.dataset.n = 36 + i; return d; })); return; }
+  if (kit) { T.replaceChildren(...bank[2].map((s, i) => { const d = el('div', { className: 'p cap gd-button' + (i === pad ? ' sel' : ''), role: 'button', ariaPressed: i === pad, textContent: (s ? s.name : 'Pad ' + (i + 1)).toUpperCase() }); d.dataset.n = 36 + i; return d; })); return; }
   const whites = clamp(Math.floor(keysWidth / 42 / 7), 1, 4) * 7 + 1, W = 100 / whites, sem = [0, 2, 4, 5, 7, 9, 11], base = octave * 12 + 24, h = [];
   for (let i = 0; i < whites; i++) { const n = base + 12 * (i / 7 | 0) + sem[i % 7]; h.push(`<div class="white" data-n="${n}">${n % 12 ? '' : noteName(n)}</div>`); if (i < whites - 1 && ![2, 6].includes(i % 7)) h.push(`<div class="black" data-n="${n + 1}" style="left:${(i + 1) * W - W * .31}%;width:${W * .62}%"></div>`); }
   T.innerHTML = h.join('');
 }
 { const T = $('keys'), en = e => { const d = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-n]'); return d && T.contains(d) ? d : null; };
-  const press = (e, d) => { const r = d.getBoundingClientRect(), n = +d.dataset.n; if (mode() === 2 && pad !== n - 36) { pad = n - 36; T.querySelectorAll('.p').forEach((x, i) => x.classList.toggle('sel', i === pad)); if (tab === 0) rebuild(); drawSteps(); drawHeader(); dirty = true; } down.set(e.pointerId, n); noteOn(n, clamp(.45 + .55 * (e.clientY - r.top) / r.height, .3, 1)); };
+  const press = (e, d) => { const r = d.getBoundingClientRect(), n = +d.dataset.n; if (mode() === 2 && pad !== n - 36) { pad = n - 36; T.querySelectorAll('.p').forEach((x, i) => { x.classList.toggle('sel', i === pad); x.ariaPressed = i === pad; }); if (tab === 0) rebuild(); drawSteps(); drawHeader(); dirty = true; } down.set(e.pointerId, n); noteOn(n, clamp(.45 + .55 * (e.clientY - r.top) / r.height, .3, 1)); };
   T.onpointerdown = e => { const d = en(e); if (d) { e.preventDefault(); T.setPointerCapture(e.pointerId); press(e, d); } };
   T.onpointermove = e => { if (!down.has(e.pointerId)) return; const d = en(e), n = down.get(e.pointerId); if (d && +d.dataset.n !== n && mode() !== 2) { down.delete(e.pointerId); press(e, d); noteOff(n); } };
   const finish = e => { if (down.has(e.pointerId)) { noteOff(down.get(e.pointerId)); down.delete(e.pointerId); } }; T.onpointerup = finish; T.onpointercancel = finish; T.oncontextmenu = e => e.preventDefault(); }
@@ -257,9 +259,9 @@ let title = '';
 function drawTitle(t = title) { title = t; dotText($('title'), t, PALE); }
 function dotText(c, t, color) {
   const w = c.clientWidth, r = Math.min(3, devicePixelRatio || 1); if (!w) return;
-  const p = Math.min(3, Math.max(1.6, w / (t.length * 6 || 1))), n = Math.floor((w + p) / (p * 6)); c.style.height = Math.ceil(p * 7) + 'px'; c.width = w * r; c.height = Math.ceil(p * 7) * r;
+  const p = Math.min(3, Math.max(1.6, w / (t.length * 6 || 1))), n = Math.floor((w + p) / (p * 6)); c.style.height = Math.ceil(p * 7.3) + 'px'; c.width = w * r; c.height = Math.ceil(p * 7.3) * r;
   const q = c.getContext('2d'); q.scale(r, r); q.fillStyle = color; q.beginPath();
-  [...t.toUpperCase()].slice(0, n).forEach((ch, k) => (GLYPHS[ch] || GLYPHS['-']).forEach((col, i) => { for (let y = 0; y < 7; y++) if (col >> y & 1) circle(q, (k * 6 + i + .5) * p, (y + .5) * p, p * .42); })); q.fill();
+  [...t.toUpperCase()].slice(0, n).forEach((ch, k) => (GLYPHS[ch] || GLYPHS['-']).forEach((col, i) => { for (let y = 0; y < 7; y++) if (col >> y & 1) circle(q, (k * 6 + i + .6) * p, (y + .6) * p, p * .58); })); q.fill();
 }
 function dotWave(q, s, x, y, w, h, lit, unlit) {
   const cols = Math.max(1, w / PITCH | 0), half = Math.max(1, h / PITCH / 2 | 0), [u, d] = peaks(s), N = u.length, x0 = x + (w - cols * PITCH) / 2, mid = y + h / 2; let top = 1e-4; for (let i = 0; i < N; i++) top = Math.max(top, u[i], d[i]);
@@ -271,34 +273,52 @@ function dotWave(q, s, x, y, w, h, lit, unlit) {
 function paint() {
   const w = cv.clientWidth, h = cv.clientHeight, r = Math.min(2, devicePixelRatio || 1), m = mode(); if (!w) return;
   if (cv.width !== Math.round(w * r) || cv.height !== Math.round(h * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
-  const s = m === 2 ? bank[2][pad] : bank[0][0], cacheKey = [w, h, r, m, m === 1 ? bank[1][0] && (bank[1][0].k ||= ++nextId) : s && (s.k ||= ++nextId)].join();
+  const s = m === 2 ? bank[2][pad] : bank[0][0], cacheKey = [w, h, r, m, m === 1 ? bank[1][0] && (bank[1][0].k ||= ++nextId) : s && (s.k ||= ++nextId), printed()].join();
   if (cacheKey !== layerKey) {
-    layer = document.createElement('canvas'); layer.width = cv.width; layer.height = cv.height; const q = layer.getContext('2d'); q.scale(r, r); layerKey = cacheKey;
-    if (m === 1) bank[1].forEach((z, i) => { // keys across and velocity upwards
-      const [, , root, , , , lo, hi, vlo, vhi] = z.inf, a = noteX(lo, w), b = noteX(hi + 1, w) - 2, y0 = h - (vhi + 1) / 128 * h + (vhi < 127 ? 2 : 0), y1 = h - vlo / 128 * h, tone = (i * 5 + (vlo ? 2 : 0)) % 7, pale = tone === 3 || tone === 5; if (b <= a) return;
-      q.fillStyle = tone === 0 ? SIGNAL : tone === 3 ? LIT : tone === 5 ? PALE : RAISED; q.fillRect(a, y0, b - a, y1 - y0); const c = pale ? ON_LIT : tone === 0 ? ON_SIGNAL : LIT;
-      if (b - a > 60) dotWave(q, z, a + 4, y0 + 4, b - a - 8, y1 - y0 - 8, c); else if (b - a > 26 && y1 - y0 > 20) { q.fillStyle = c; q.font = '400 12px FifteenTwenty,ui-monospace,monospace'; q.fillText(noteName(Math.round(root)), a + 4, y1 - 4); }
-    });
-    else if (s) dotWave(q, s, 0, 0, w, h, LIT, UNLIT);
+    layer = document.createElement('canvas'); layer.width = cv.width; layer.height = cv.height; const q = layer.getContext('2d'), bare = !printed(); q.scale(r, r); layerKey = cacheKey;
+    if (m === 1) for (const { z, x, y, w: W, h: H, dark } of zones(w, h)) {
+      q.fillStyle = dark ? LIT : SCREEN; q.fillRect(x, y, W, H); q.strokeStyle = PALE; q.strokeRect(x + .5, y + .5, W - 1, H - 1); const c = dark ? ON_LIT : PALE;
+      if (W > 60) { if (bare) dotWave(q, z, x + 4, y + 4, W - 8, H - 8, c); } else if (W > 26 && H > 20) { q.fillStyle = c; q.font = '400 12px FifteenTwenty,ui-monospace,monospace'; q.fillText(noteName(Math.round(z.inf[2])), x + 4, y + H - 4); }
+    }
+    else if (s && bare) dotWave(q, s, 0, 0, w, h, PALE);
   }
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); if (layer) g.drawImage(layer, 0, 0); g.setTransform(r, 0, 0, r, 0, 0);
-  const line = (x, c, top) => { x = clamp(x * w, 1, w - 1); g.fillStyle = c; g.fillRect(x - 1, 0, 2, h); g.fillRect(clamp(x - 6, 0, w - 12), top ? 0 : h - 9, 12, 9); };
+  const line = (x, p, top) => { x = clamp(x * w, 1, w - 1); g.fillStyle = p === (grab ? grab[0] : near) ? HOVER : PALE; g.fillRect(x - 1, 0, 2, h); g.fillRect(clamp(x - 6, 0, w - 12), top ? 0 : h - 9, 12, 9); };
   if (m === 0 || m === 3) {
-    const a = shown(ix.start), b = shown(ix.end); g.fillStyle = SCREEN + 'cc'; g.fillRect(0, 0, a * w, h); g.fillRect(b * w, 0, w, h); line(a, PALE, true); line(b, PALE, true);
-    if (m === 0 && shown(ix.loop) > .5) line(shown(ix.lstart), LIT, false);
-    if (m === 3) { const p = a + shown(ix.gpos) * (b - a), k = shown(ix.gspray) * .5 * (b - a), x0 = Math.max(a, p - k), x1 = Math.min(b, p + k); g.fillStyle = SIGNAL + '80'; g.fillRect(x0 * w, 0, (x1 - x0) * w, h); line(p, PALE, false); }
+    const a = shown(ix.start), b = shown(ix.end); if (!printed()) { g.fillStyle = SCREEN + 'cc'; g.fillRect(0, 0, a * w, h); g.fillRect(b * w, 0, w, h); } line(a, ix.start, true); line(b, ix.end, true);
+    if (m === 0 && shown(ix.loop) > .5) line(shown(ix.lstart), ix.lstart, false);
+    if (m === 3) line(a + shown(ix.gpos) * (b - a), ix.gpos, false);
   }
   g.fillStyle = PALE; for (let i = 0; i < 24; i++) if (m === 1) { if (info[24 + i] >= 0) g.fillRect(noteX(info[24 + i], w), 0, 3, h); } else if (info[i] >= 0 && (m !== 2 || info[24 + i] === 36 + pad)) g.fillRect(Math.min(1, info[i]) * w - 1, 0, 2.5, h);
 }
+// Multisamples: keys across and velocity upwards
+const zones = (w, h) => bank[1].map((z, i) => { const [, , , , , , lo, hi, vlo, vhi] = z.inf, x = noteX(lo, w), y = h - (vhi + 1) / 128 * h + (vhi < 127 ? 2 : 0); return { z, x, y, w: noteX(hi + 1, w) - 2 - x, h: h - vlo / 128 * h - y, dark: (i * 5 + (vlo ? 2 : 0)) % 7 === 3 }; }).filter(z => z.w > 0);
+// Ink of a waveform at (u, v): u from 0 to 1 along it, v from -1 to 1 across. Solid in the middle, falling apart towards its edge.
+const waveInk = (s, u, v) => {
+  if (!s || u < 0 || u > 1) return 0; const [up, dn] = peaks(s), l = v < 0 ? up : dn, x = u * (l.length - 1), i = x | 0; s.top ||= Math.max(1e-4, ...up, ...dn);
+  const e = ((l[i] + ((l[i + 1] ?? l[i]) - l[i]) * (x - i)) / s.top) ** .7, d = Math.abs(v); return d < e ? .2 + .76 * (1 - d / e) ** .8 : 0;
+};
+cv.gdTone = (x, y, w, h) => {
+  const m = mode(), v = y / h * 2 - 1; let area = null;
+  if (m === 1) { const z = zones(w, h).find(z => z.w > 60 && x >= z.x + 4 && x <= z.x + z.w - 4 && y > z.y + 4 && y < z.y + z.h - 4); if (!z) return 0; const q = (y - z.y - 4) / (z.h - 8) * 2 - 1; return waveInk(z.z, (x - z.x - 4) / (z.w - 8), q) || (Math.abs(q) * z.h < 5 ? .5 : 0); }
+  const ink = waveInk(m === 2 ? bank[2][pad] : bank[0][0], x / w, v) || (Math.abs(v) * h < 5 ? .5 : 0); if (m === 2 || !ink) return ink;
+  // Outside the trimmed part the print fades; so does what the grains do not read
+  const a = shown(ix.start), b = shown(ix.end), u = x / w; if (u < a || u > b) return ink * .15; return m === 3 && Math.abs(u - a - shown(ix.gpos) * (b - a)) > shown(ix.gspray) * .5 * (b - a) + 2 / w ? ink * .4 : ink;
+};
+// The free space beside the page buttons: a crescendo, which swells while the pattern plays
+$('strip').gdTone = (x, y, w, h) => { const u = x / w, d = Math.abs(y / h * 2 - 1), e = clamp((u - d) * h / 10 + .3, 0, 1); return w < 120 || u <= 0 ? 0 : e * e * (3 - 2 * e) * (.1 + .72 * u) * (1 - .55 * (d / u) ** 2) * (playing && !still.matches ? 1 + .3 * Math.sin(u * 16 - performance.now() / 200) : 1); };
+const still = matchMedia('(prefers-reduced-motion: reduce)');
 const noteX = (n, w) => clamp((n - 18) / 90, 0, 1) * w;
-let grab = null;
+let grab = null, near = -1;
+const handleAt = (x, width) => { const m = mode(); if (m === 1 || m === 2) return -1; const c = [ix.start, ix.end]; if (m === 0 && shown(ix.loop) > .5) c.push(ix.lstart); const d = c.map(p => [Math.abs(shown(p) - x) * width, p]).sort((a, b) => a[0] - b[0])[0]; return d[0] < 22 ? d[1] : m === 3 ? ix.gpos : -1; };
 cv.onpointerdown = e => {
   const m = mode(), r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width; cv.setPointerCapture(e.pointerId); if (m === 2) { noteOn(36 + pad, .85); grab = [-1, 36 + pad]; return; }
   if (m === 1) { const n = clamp(Math.floor(x * 90 + 18), 0, 127); noteOn(n, clamp(1 - (e.clientY - r.top) / r.height, .1, 1)); grab = [-1, n]; return; }
-  const c = [ix.start, ix.end]; if (m === 0 && shown(ix.loop) > .5) c.push(ix.lstart); const d = c.map(p => [Math.abs(shown(p) - x) * r.width, p]).sort((a, b) => a[0] - b[0])[0]; grab = d[0] < 22 ? [d[1]] : m === 3 ? [ix.gpos] : null; cv.onpointermove(e);
+  const p = handleAt(x, r.width); grab = p < 0 ? null : [p]; cv.onpointermove(e);
 };
-cv.onpointermove = e => { if (!grab || grab[0] < 0) return; const r = cv.getBoundingClientRect(), a = shown(ix.start), b = shown(ix.end); let x = clamp((e.clientX - r.left) / r.width, 0, 1); const p = grab[0]; if (p === ix.start) x = Math.min(x, b - .002); if (p === ix.end) x = Math.max(x, a + .002); if (p === ix.gpos) x = clamp((x - a) / Math.max(.001, b - a), 0, 1); writeValue(p, x); live.forEach(c => c.update()); dirty = true; };
-cv.onpointerup = cv.onpointercancel = () => { if (grab?.[0] === -1) noteOff(grab[1]); grab = null; };
+cv.onpointerleave = () => { if (near >= 0) { near = -1; dirty = true; } };
+cv.onpointermove = e => { const r = cv.getBoundingClientRect(); if (!grab && e.pointerType !== 'touch') { const n = handleAt((e.clientX - r.left) / r.width, r.width); if (n !== near) { near = n; dirty = true; } } if (!grab || grab[0] < 0) return; const a = shown(ix.start), b = shown(ix.end); let x = clamp((e.clientX - r.left) / r.width, 0, 1); const p = grab[0]; if (p === ix.start) x = Math.min(x, b - .002); if (p === ix.end) x = Math.max(x, a + .002); if (p === ix.gpos) x = clamp((x - a) / Math.max(.001, b - a), 0, 1); writeValue(p, x); live.forEach(c => c.update()); dirty = true; };
+cv.onpointerup = cv.onpointercancel = () => { if (grab?.[0] === -1) noteOff(grab[1]); grab = null; dirty = true; };
 
 // ---------- Header and presets
 function drawHeader() {
@@ -319,8 +339,8 @@ let saveTimer; const save = () => { clearTimeout(saveTimer); saveTimer = setTime
 function restore(e) { V.set(e.v); steps = e.steps; preset = e.preset; octave = e.octave ?? 3; $('preset').value = preset; bank.idx = e.idx.slice(); send({ t: 'p', v: V.slice() }); send({ t: 'steps', l: wireSteps() }); modeChanged(); }
 
 $('preset').append(...PRESETS.map((p, i) => el('option', { value: i, textContent: p.name }))); $('preset').onchange = e => loadPreset(+e.target.value); $('prev').onclick = () => loadPreset(preset - 1); $('next').onclick = () => loadPreset(preset + 1);
-$('modes').append(...MODES.map((n, i) => { const b = el('button', { className: 'cap', innerHTML: `<svg width="16" height="16" fill="currentColor" aria-hidden="true">${SHAPES[i]}</svg>${n}`, onclick: () => { setValue(ix.mode, i); modeChanged(); } }); return b; }));
-$('tabs').append(...['Sound', 'Modulation', 'Effects', 'Sends', 'Generate'].map((n, i) => { const b = el('button', { className: 'cap', textContent: n, ariaSelected: i === 0, onclick: () => { tab = i; [...$('tabs').children].forEach((x, k) => x.ariaSelected = k === i); rebuild(); } }); b.setAttribute('role', 'tab'); return b; }));
+$('modes').append(...MODES.map((n, i) => { const b = el('button', { className: 'cap gd-button', innerHTML: `<svg width="16" height="16" fill="currentColor" aria-hidden="true">${SHAPES[i]}</svg>${n}`, onclick: () => { setValue(ix.mode, i); modeChanged(); } }); return b; }));
+$('tabs').append(...['Sound', 'Modulation', 'Effects', 'Sends', 'Generate'].map((n, i) => { const b = el('button', { className: 'cap gd-button', textContent: n, ariaPressed: i === 0, onclick: () => { tab = i; [...$('tabs').children].forEach((x, k) => x.ariaPressed = k === i); rebuild(); } }); return b; }));
 $('factory').onchange = async e => { const c = kind(mode()), i = +e.target.value; if (!await factory(c, i)) return; if (c === 0) applyLoop(bank[0][0]); if (c === 1) { setValue(ix.loop, bank[1][0].inf[3] >= 0 ? 1 : 0); setValue(ix.xfade, 0); } updateAll(); };
 $('infoBtn').onclick = () => { $('about').showModal(); dotText($('maker'), 'Groovedaal', INK); };
 $('aboutClose').onclick = () => $('about').close(); $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
@@ -329,8 +349,8 @@ const F = $('source'); F.ondragover = e => { e.preventDefault(); F.classList.add
 new ResizeObserver(() => { dirty = true; drawTitle(); if ($('keys').clientWidth !== keysWidth) drawKeys(); }).observe(document.body);
 document.fonts?.ready.then(() => { layerKey = ''; dirty = true; });
 
-let lastStep = -2, wasActive = false;
-const frame = () => { const active = info.subarray(0, 24).some(x => x >= 0); if (dirty || active || wasActive) { paint(); dirty = false; } wasActive = active; const p = playing ? info[56] : -1; if (p !== lastStep) { lastStep = p; drawSteps(); } requestAnimationFrame(frame); };
+let lastStep = -2, wasActive = false, frames = 0;
+const frame = () => { const active = info.subarray(0, 24).some(x => x >= 0); if (dirty || active || wasActive) paint(); if (dirty || playing && frames++ % 4 === 0 && innerWidth > 640) print(); dirty = false; wasActive = active; const p = playing ? info[56] : -1; if (p !== lastStep) { lastStep = p; drawSteps(); } requestAnimationFrame(frame); };
 const boot = d => { let e = d?.v ? d : null; try { e ||= JSON.parse(localStorage.getItem('tonework1')); } catch { } if (e?.v?.length === DEFS.length - 7) e.v.splice(ix.gen, 0, ...DEFS.slice(ix.gen, ix.gen + 7).map(d => d.def)); /* saved before the generator existed */ if (e?.v?.length === DEFS.length && e.steps?.length === 64) restore(e); else loadPreset(15); requestAnimationFrame(frame); };
 window.claude?.hot?.snapshot?.(snapshot); window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data);
 window.__sed = { get info() { return info; }, get ctx() { return ctx; }, V, ix };

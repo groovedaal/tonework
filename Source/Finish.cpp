@@ -1,4 +1,5 @@
 #include "Finish.h"
+#include "Halftone.h"
 #include <BinaryData.h>
 #include <array>
 
@@ -25,22 +26,42 @@ void Finish::text (Graphics& g, const juce::String& s, juce::Rectangle<int> r, j
     g.setFont (f); g.drawFittedText (s, r, j, lines, 0.8f);
 }
 
-namespace
+void Finish::print (Graphics& g, Print& p, Rect area, juce::Point<float> origin, Colour ink, juce::int64 key, const Tone& tone) const
 {
-juce::Path rounded (Rect r, float radius, bool tl = true, bool tr = true, bool bl = true, bool br = true)
+    if (area.isEmpty() || ! g.clipRegionIntersects (area.getSmallestIntegerContainer())) return;
+    const float scale = juce::jlimit (0.5f, 3.f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (p.image.isNull() || p.key != key || p.ink != ink || p.area != area || p.origin != origin || ! juce::exactlyEqual (p.scale, scale))
+    {
+        const int w = juce::jmax (1, juce::roundToInt (std::ceil (area.getWidth() * scale))), h = juce::jmax (1, juce::roundToInt (std::ceil (area.getHeight() * scale)));
+        p = { juce::Image (juce::Image::ARGB, w, h, false), area, origin, ink, scale, key };
+        juce::Image::BitmapData d (p.image, juce::Image::BitmapData::writeOnly);
+        std::vector<std::uint32_t> line ((size_t) (w * h));
+        groovedaal::printTone (line.data(), w, h, w, scale, origin.x + area.getX(), origin.y + area.getY(), ink.getARGB(), tone);
+        for (int y = 0; y < h; ++y) std::memcpy (d.getLinePointer (y), line.data() + y * w, (size_t) w * 4);
+    }
+    g.setOpacity (1.f); g.drawImageTransformed (p.image, juce::AffineTransform::scale (1.f / scale).translated (area.getPosition()));
+}
+void Finish::bleed (Graphics& g, Print& p, Rect r, juce::Point<float> origin, Colour ink) const
 {
-    juce::Path p; p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), radius, radius, tl, tr, bl, br); return p;
+    constexpr float reach = 7.f; const auto q = r + origin;
+    print (g, p, r.expanded (reach), origin, ink, 1, [q] (float x, float y)
+    {
+        const float d = std::hypot (juce::jmax (q.getX() - x, x - q.getRight(), 0.f), juce::jmax (q.getY() - y, y - q.getBottom(), 0.f));
+        return d > 0 && d < reach ? 0.34f * std::pow (1.f - d / reach, 1.6f) : 0.f;
+    });
 }
 
-// Painted metal, moulded caps and engraved lines, lit from above
-class Metal : public Finish
+namespace
+{
+// One cold colour and one hot one on near black. Knobs, waveforms and lit edges are printed in dots; words, lines and frames are not.
+class Halftone : public Finish
 {
 public:
-    Metal()
+    Halftone()
     {
-        const auto& p = groovedaal::panel; auto k = [] (std::uint32_t v) { return Colour (v); };
-        c = { k (p.chassis), k (p.surface), k (p.key), k (p.keyDark), k (p.ink), k (p.inkMuted), k (p.onKey), k (p.line), k (p.rule), k (p.tick), k (p.screen), k (p.screenRaised), k (p.screenLine), k (p.screenOff),
-              k (p.screenInk), k (p.screenMuted), k (p.tonework), k (p.onSignal), k (p.toneworkLit), k (p.onLit) };
+        const auto& p = groovedaal::halftone; auto k = [] (std::uint32_t v) { return Colour (v); };
+        c = { k (p.chassis), k (p.surface), k (p.key), k (p.keyDark), k (p.ink), k (p.onKey), k (p.line), k (p.rule), k (p.tick), k (p.screen), k (p.screenLine), k (p.screenInk),
+              k (p.tonework), k (p.onSignal), k (p.toneworkLit), k (p.onLit), k (p.hover), k (p.onHover) };
     }
 
     TypeStyle type (Type t) const override
@@ -62,126 +83,91 @@ public:
         return style (regular, groovedaal::valueText);
     }
 
-    Colour nameInk() const override { return c.signal; }
     juce::String credits() const override
     {
         return "Acoustic sounds: public domain recordings (CC0) from the Versilian Community Sample Library and VSCO 2 Community Edition.\n\n"
                "Typeface: FifteenTwenty by Stewart C. Russell (CC0).\nBuilt with JUCE.";
     }
 
-    void chassis (Graphics& g, juce::Rectangle<int> r) const override
+    void chassis (Graphics& g, juce::Rectangle<int> r) const override { g.setColour (c.chassis); g.fillRect (r); }
+
+    void section (Graphics& g, juce::Rectangle<int> r, float titleWidth) const override
     {
-        // The seamless grain of the design system (tools/textures.py): white and black specks, up to 24 of 255
-        static const juce::Image tile = []
-        {
-            constexpr int n = 160; juce::Random rnd (7); std::vector<float> h ((size_t) (n * n));
-            auto normal = [&] { return std::sqrt (-2.f * std::log (1.f - rnd.nextFloat())) * std::cos (juce::MathConstants<float>::twoPi * rnd.nextFloat()); };
-            for (auto& x : h) x = normal();
-            juce::Image im (juce::Image::ARGB, n, n, true); juce::Image::BitmapData d (im, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x)
-            {
-                const float v = h[(size_t) (y * n + x)] * 0.8f + h[(size_t) (y * n + (x + n - 1) % n)] * 0.35f;
-                d.setPixelColour (x, y, (v > 0 ? juce::Colours::white : juce::Colours::black).withAlpha ((juce::uint8) juce::jmin (24.f, std::abs (v) * 9)));
-            }
-            return im;
-        }();
-        g.setColour (c.chassis); g.fillRect (r);
-        Graphics::ScopedSaveState save (g); g.setFillType (juce::FillType (tile, {})); g.fillRect (r);
+        // A plotted frame with a dot on each corner, and a scale that runs from the title to the other side
+        frame (g, r.toFloat(), 1.f, c.line);
+        for (auto q : { r.getTopLeft(), r.getTopRight(), r.getBottomLeft(), r.getBottomRight() }) dot (g, { (float) q.x + (q.x == r.getX() ? 0.5f : -0.5f), (float) q.y + (q.y == r.getY() ? 0.5f : -0.5f) }, 3.f);
+        const float x = (float) r.getX() + 14 + titleWidth + 12, e = (float) r.getRight() - 18, y = (float) r.getY() + 18; if (e - x < 24) return;
+        g.fillRect (x, y - 0.5f, e - x, 1.f); g.fillRect (x + 14, y - 4.5f, 2.f, 9.f); g.fillRect (x + 19, y - 4.5f, 2.f, 9.f); dot (g, { e, y }, 3.f);
     }
 
-    void section (Graphics& g, juce::Rectangle<int> r) const override
-    {
-        // An engraved frame: light catches the inside of the upper edge
-        g.setColour (juce::Colours::white); g.fillRect (r.getX(), r.getY(), r.getWidth(), 1); g.fillRect (r.getX(), r.getY(), 1, r.getHeight());
-        g.setColour (c.rule); g.fillRect (r.getX(), r.getBottom() - 1, r.getWidth(), 1); g.fillRect (r.getRight() - 1, r.getY(), 1, r.getHeight());
-    }
-
-    Colour capInk (const CapState& s) const override { return s.on ? c.onSignal : s.primary || s.playing ? c.chassis : c.onKey; }
+    Colour capInk (const CapState& s) const override { return s.down ? c.onHover : s.on || s.playing ? c.onSignal : c.onKey.interpolatedWith (c.hover, s.over); }
     void cap (Graphics& g, Rect r, const CapState& s) const override
     {
-        const bool in = s.on || s.down; const bool l = ! s.joinLeft, t = ! s.joinRight;
-        const auto body = rounded (r, radius, l, t, l, t);
-        g.setOpacity (1.f);
-        if (s.enabled && ! in)
-        {
-            shadow (g, r, radius, 1.f, 1.f, 0.35f); shadow (g, r, radius, 3.f, 4.f, 0.18f);
-        }
-        auto fill = s.on ? c.signal : s.primary || s.playing ? c.ink : c.key;
-        if (s.down && ! s.on) fill = fill.interpolatedWith (c.tick, 0.35f); else if (s.over && ! s.on) fill = fill.interpolatedWith (s.primary || s.playing ? c.inkMuted : c.surface, 0.7f);
-        g.setColour (fill.withMultipliedAlpha (s.enabled ? 1.f : 0.45f)); g.fillPath (body);
-        if (in) sunk (g, r, body);
-        else if (s.enabled) { g.setColour (juce::Colours::white.withAlpha (s.primary || s.playing ? 0.18f : 1.f)); g.fillRect (r.getX() + radius, r.getY(), r.getWidth() - 2 * radius, 1.f); }
-        if (s.selected) { g.setColour (c.signal); g.drawRoundedRectangle (r.reduced (1.5f), radius - 1, 3.f); }
-    }
-    void roundCap (Graphics& g, Rect r, const CapState& s) const override
-    {
-        const float z = r.getWidth() / 2; if (! s.down) { shadow (g, r, z, 1.f, 1.f, 0.35f); shadow (g, r, z, 3.f, 4.f, 0.18f); }
-        g.setColour (s.down ? c.signal : s.over ? c.surface : c.key); g.fillEllipse (r);
+        const float a = s.enabled ? 1.f : 0.45f; const auto edge = c.line.interpolatedWith (c.hover, s.down ? 1.f : s.over).withMultipliedAlpha (a);
+        if (s.primary) { frame (g, r, 1.5f, edge); r = r.reduced (4.5f); }
+        g.setColour (s.down ? c.hover : s.on || s.playing ? c.signal.interpolatedWith (c.hover, s.over).withMultipliedAlpha (a) : c.chassis); g.fillRect (r);
+        if (s.joinLeft && s.over <= 0 && ! s.down) r = r.withLeft (r.getX() - 1);     // neighbours share one line
+        frame (g, r, 1.f, edge);
+        if (s.over > 0 && ! s.down) frame (g, r, 2.f, c.hover.withAlpha (s.over));
+        if (s.selected) frame (g, r, 3.f, s.playing ? c.onSignal : edge);
     }
 
-    void knob (Graphics& g, Rect dial, float angle, bool locked, bool dead) const override
+    void tick (Graphics& g, juce::Point<float> o, float radius, float angle, bool on, const KnobState& s) const override
     {
-        const auto k = dial.reduced (dial.getWidth() * 0.16f); const float z = k.getWidth() / 2;
-        if (! dead) { shadow (g, k, z, 2.f, 2.f, 0.35f); shadow (g, k, z, 7.f, 10.f, 0.28f); }
-        const float a = dead ? 0.45f : 1.f;
-        const auto face = k.reduced (k.getWidth() * 0.11f);
-        if (locked) { g.setColour (c.signal); g.fillEllipse (k); g.setColour (c.onSignal.withAlpha (0.16f)); g.fillEllipse (face); }
-        else
-        {
-            g.setGradientFill ({ Colour (0xffffffff).withAlpha (a), 0, k.getY(), Colour (0xffd3dbe1).withAlpha (a), 0, k.getBottom(), false }); g.fillEllipse (k);
-            g.setGradientFill ({ Colour (0xffdfe5ea).withAlpha (a), 0, face.getY(), Colour (0xfffbfdfe).withAlpha (a), 0, face.getBottom(), false }); g.fillEllipse (face);
-        }
-        juce::Path tick; tick.addRoundedRectangle (-1.5f, -z * 0.92f, 3.f, z * 0.72f, 1.5f);
-        g.setColour (locked ? c.onSignal : c.ink.withAlpha (a)); g.fillPath (tick, juce::AffineTransform::rotation (angle).translated (k.getCentre()));
+        g.setColour (s.dead ? c.tick.withMultipliedAlpha (0.6f) : on ? ink (s) : c.tick);
+        g.drawLine ({ o.getPointOnCircumference (radius - 5.f, angle), o.getPointOnCircumference (radius, angle) }, on ? 2.f : 1.f);
+    }
+    void knob (Graphics& g, Print& p, Rect dial, juce::Point<float> origin, const KnobState& s) const override
+    {
+        // A ball, lit on the side where it points. In the hand, or locked to a step, it is solid. The hand is a gap in the ink.
+        const float R = dial.getWidth() * 0.325f; const auto o = dial.getCentre(), at = o + origin; const bool solid = s.held || s.locked;
+        const juce::int64 key = juce::roundToInt (s.angle * 500.f) * 4 + (solid ? 1 : 0) + (s.dead ? 2 : 0);
+        print (g, p, Rect (R * 2, R * 2).withCentre (o).expanded (2.5f), origin, ink (s), solid ? (s.dead ? 3 : 1) : key, [=] (float x, float y) { return groovedaal::knobTone (x - at.x, y - at.y, R, s.angle, solid) * (s.dead ? 0.35f : 1.f); });
+        if (s.dead) return;
+        juce::Path hand; hand.addRectangle (-1.25f, -R * 0.86f, 2.5f, R * 0.8f); hand.addTriangle (-4.5f, -R * 0.62f, 4.5f, -R * 0.62f, 0.f, -R * 1.02f);
+        g.setColour (c.chassis); g.fillPath (hand, juce::AffineTransform::rotation (s.angle).translated (o));
     }
 
-    void well (Graphics& g, Rect r) const override
+    void well (Graphics& g, Rect r) const override { g.setColour (c.screen); g.fillRect (r); }
+    Colour tileInk (bool lit, bool down) const override { return down ? c.hover : lit ? c.onLit : c.screenInk; }
+    void tile (Graphics& g, Rect r, bool lit, float over, bool down) const override
     {
-        g.setColour (juce::Colours::white); g.fillRoundedRectangle (r.translated (0, 1), 8.f);
-        g.setColour (c.screen); g.fillRoundedRectangle (r, 8.f);
-        for (int i = 0; i < 4; ++i) { g.setColour (juce::Colours::black.withAlpha (0.22f)); g.drawRoundedRectangle (r.reduced (0.5f + (float) i).withTrimmedTop ((float) i * 0.5f), 8.f - (float) i, 1.f); }
+        g.setColour (lit || down ? c.lit : c.screen); g.fillRect (r); frame (g, r, 1.f, c.screenLine);
+        if (over > 0 && ! down) frame (g, r, 4.f, c.hover.withAlpha (over));
     }
-    void tile (Graphics& g, Rect r, bool lit) const override { g.setColour (lit ? c.lit : c.screenRaised); g.fillRoundedRectangle (r, 8.f); }
-    void screenCap (Graphics& g, Rect r, bool over, bool down) const override
+    Colour screenCapInk (bool down) const override { return down ? c.hover : c.screenInk; }
+    void screenCap (Graphics& g, Rect r, float over, bool down) const override { g.setColour (down ? c.lit : c.screen.interpolatedWith (c.hover, over)); g.fillRect (r); frame (g, r, 1.f, c.screenLine); }
+
+    void note (Graphics& g, juce::Point<float> o, float z, bool hollow) const override
     {
-        g.setColour (down ? c.screenLine : over ? c.screenOff : c.screenRaised); g.fillRoundedRectangle (r, radius);
-        g.setColour (c.screenLine); g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.f);
+        z /= 2; juce::Path p; p.addQuadrilateral (o.x, o.y - z, o.x + z, o.y, o.x, o.y + z, o.x - z, o.y);
+        if (hollow) g.strokePath (p, juce::PathStrokeType (1.5f)); else g.fillPath (p);
     }
 
     void whiteKey (Graphics& g, Rect r, bool down, bool over) const override
     {
-        r = r.withTrimmedRight (2).withTrimmedBottom (3);
-        if (! down) { g.setColour (c.ink.withAlpha (0.35f)); g.fillPath (rounded (r.translated (0, 1.5f), radius, false, false)); }
-        g.setColour (down ? c.signal : over ? c.surface : c.key); g.fillPath (rounded (r, radius, false, false));
+        r = r.withTrimmedRight (3).withTrimmedBottom (1);
+        g.setColour (down ? over ? c.hover : c.signal : c.chassis); g.fillRect (r); frame (g, r, over ? 2.f : 1.f, over ? c.hover : c.line);
     }
     void blackKey (Graphics& g, Rect r, bool down, bool over) const override
     {
-        g.setColour (c.ink.withAlpha (0.3f)); g.fillPath (rounded (r.translated (0, 3).expanded (1, 0), radius, false, false));
-        g.setColour (down ? c.signal : c.keyDark); g.fillPath (rounded (r, radius, false, false));
-        if (! down) { g.setColour (over ? c.inkMuted : c.keyDark.brighter (0.18f)); g.fillPath (rounded (r.withTop (r.getBottom() - 5), radius, false, false)); }
+        g.setColour (c.chassis); g.fillRect (r.expanded (3, 0).withBottom (r.getBottom() + 3));
+        g.setColour (over ? c.hover : down ? c.chassis : c.keyDark); g.fillRect (r);
+        if (down && ! over) frame (g, r, 2.f, c.line);
     }
     void panel (Graphics& g, Rect r) const override
     {
-        g.setColour (c.ink.withAlpha (0.45f)); g.fillRect (g.getClipBounds());
-        shadow (g, r, 8.f, 14.f, 26.f, 0.4f); g.setColour (c.surface); g.fillRoundedRectangle (r, 8.f); g.setColour (c.line); g.drawRoundedRectangle (r, 8.f, 1.f);
+        g.setColour (c.chassis.withAlpha (0.8f)); g.fillRect (g.getClipBounds());
+        g.setColour (c.surface); g.fillRect (r); frame (g, r, 1.f, c.line);
+        for (auto q : { r.getTopLeft(), r.getTopRight(), r.getBottomLeft(), r.getBottomRight() }) dot (g, q, 3.f);
     }
 
 private:
-    static constexpr float radius = 4.f;
-    // A soft shadow made of stacked shapes: cheap, and sharp at any scale
-    void shadow (Graphics& g, Rect r, float rad, float dy, float blur, float alpha) const
-    {
-        const int n = juce::jmax (1, juce::roundToInt (blur * 0.8f)); const float each = 1.f - std::pow (1.f - alpha, 1.f / (float) n);
-        g.setColour (c.ink.withAlpha (each));
-        for (int i = 0; i < n; ++i) { const float e = n == 1 ? 0.f : blur * 0.5f * (1.f - 2.f * (float) i / (float) (n - 1)); g.fillRoundedRectangle (r.translated (0, dy).expanded (e), juce::jmax (0.f, rad + e)); }
-    }
-    void sunk (Graphics& g, Rect r, const juce::Path& body) const
-    {
-        Graphics::ScopedSaveState save (g); g.reduceClipRegion (body);
-        for (int i = 0; i < 4; ++i) { g.setColour (juce::Colours::black.withAlpha (0.14f - 0.03f * (float) i)); g.fillRect (r.getX(), r.getY() + (float) i, r.getWidth(), 1.f); }
-    }
+    Colour ink (const KnobState& s) const { return c.signal.interpolatedWith (c.hover, s.held ? 1.f : s.over); }
+    static void frame (Graphics& g, Rect r, float width, Colour k) { g.setColour (k); g.drawRect (r, width); }
+    static void dot (Graphics& g, juce::Point<float> o, float r) { g.fillEllipse (o.x - r, o.y - r, r * 2, r * 2); }
 };
 }
 
-const Finish& finish() { static const Metal metal; return metal; }
+const Finish& finish() { static const Halftone halftone; return halftone; }
 }

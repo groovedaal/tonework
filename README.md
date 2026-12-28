@@ -61,5 +61,5 @@ Uses JUCE 9, which is dual-licensed: AGPLv3 or JUCE's commercial licence. Person
 
 Where things go and what they are made of are separate, so the look can change without touching the interface.
 
-- Plugin: `Source/Finish.h` lists what a finish must draw (caps, knobs, display, keys, chassis, type). `Source/Finish.cpp` holds the current one, painted metal. Another look is one more class returned by `finish()`. Colours and type sizes come from `Source/Tokens.h`, copied from the design system.
-- Web: `Web/index.html` has the structure and `Web/finish.css` the finish. `Tools/build_finish.py` writes `finish.css` from the design system and `Tools/finish-panel.css`.
+- Plugin: `Source/Finish.h` lists what a finish must draw (caps, knobs, display, keys, chassis, type). `Source/Finish.cpp` holds the current one, Halftone: one cold colour, orange for whatever is under the pointer or the finger, and knobs, waveforms and lit edges printed in dots by `Source/Halftone.h`. Each printed picture is kept until what it shows changes. Another look is one more class returned by `finish()`. Colours and type sizes come from `Source/Tokens.h`, copied from the design system.
+- Web: `Web/index.html` has the structure and `Web/finish.css` the finish; `Web/halftone.js` prints the dots with WebGL2, and plain shapes replace them where it is missing. `Tools/build_finish.py <design-system folder> halftone` writes both from the design system and `Tools/finish-halftone.css`.

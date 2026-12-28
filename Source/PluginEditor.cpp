@@ -5,8 +5,8 @@ using namespace tw;
 
 namespace ui
 {
-// Room that a cap leaves around itself for its shadow, and the gap between joined ones
-static constexpr int kShade = 6, kSide = 3, kJoin = 2, kCap = 44, kHeader = 64, kName = 134;
+// Room that a cap leaves below and beside itself
+static constexpr int kShade = 6, kSide = 3, kCap = 44, kHeader = 64, kName = 172, kGap = 10;
 
 //==============================================================================
 // 5x7 letters, one byte per column, lowest bit on top
@@ -26,7 +26,7 @@ static const juce::uint8* glyph (juce::juce_wchar c)
 }
 float dotText (juce::Graphics& g, const juce::String& t, float x, float y, float pitch)
 {
-    juce::Path p; const float d = pitch * 0.82f;
+    juce::Path p; const float d = pitch * 1.18f;     // the dots melt together
     for (auto c = t.getCharPointer(); ! c.isEmpty(); ++c, x += pitch * 6)
     {
         const auto* col = glyph (*c);
@@ -52,11 +52,12 @@ static void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r)
         case Icon::None: break;
     }
 }
-void Cap::paintButton (juce::Graphics& g, bool over, bool down)
+juce::Rectangle<int> Cap::face() const { return getLocalBounds().withTrimmedBottom (kShade).withTrimmedLeft (isConnectedOnLeft() ? 0 : kSide).withTrimmedRight (isConnectedOnRight() ? 0 : kSide); }
+void Cap::paintButton (juce::Graphics& g, bool, bool down)
 {
-    const auto& f = finish(); CapState st; st.on = getToggleState(); st.over = over; st.down = down; st.enabled = isEnabled(); st.primary = primary;
+    const auto& f = finish(); CapState st; st.on = getToggleState(); st.over = fade.value; st.down = down; st.enabled = isEnabled(); st.primary = primary;
     st.joinLeft = isConnectedOnLeft(); st.joinRight = isConnectedOnRight();
-    auto r = getLocalBounds().withTrimmedBottom (kShade).withTrimmedLeft (st.joinLeft ? 0 : kSide).withTrimmedRight (st.joinRight ? kJoin : kSide);
+    const auto r = face();
     f.cap (g, r.toFloat(), st); g.setColour (f.capInk (st).withMultipliedAlpha (isEnabled() ? 1.f : 0.45f));
     if (menu)
     {
@@ -68,16 +69,16 @@ void Cap::paintButton (juce::Graphics& g, bool over, bool down)
     if (iw > 0) drawIcon (g, icon, { x, (float) r.getCentreY() - iw / 2, iw, iw });
     f.text (g, t, juce::Rectangle<float> (x + iw + gap - 1, (float) r.getY(), tw + 3, (float) r.getHeight()).toNearestInt(), juce::Justification::centred, Type::Label);
 }
-void ScreenCap::paintButton (juce::Graphics& g, bool over, bool down)
+void ScreenCap::paintButton (juce::Graphics& g, bool, bool down)
 {
-    const auto& f = finish(); f.screenCap (g, getLocalBounds().toFloat(), over, down);
-    g.setColour (f.c.screenInk); f.text (g, getButtonText().toUpperCase(), getLocalBounds(), juce::Justification::centred, Type::Label);
+    const auto& f = finish(); f.screenCap (g, getLocalBounds().toFloat(), fade.value, down);
+    g.setColour (f.screenCapInk (down)); f.text (g, getButtonText().toUpperCase(), getLocalBounds(), juce::Justification::centred, Type::Label);
 }
 
 void Keys::drawWhiteNote (int n, juce::Graphics& g, juce::Rectangle<float> r, bool down, bool over, juce::Colour, juce::Colour)
 {
     const auto& f = finish(); f.whiteKey (g, r, down, over);
-    if (n % 12 == 0) { g.setColour (down ? f.c.onSignal : f.c.ink); f.text (g, juce::MidiMessage::getMidiNoteName (n, true, true, 3), r.withTrimmedBottom (6).withTrimmedRight (2).toNearestInt(), juce::Justification::centredBottom, Type::Value); }
+    if (n % 12 == 0) { g.setColour (down ? f.c.onSignal : over ? f.c.hover : f.c.ink); f.text (g, juce::MidiMessage::getMidiNoteName (n, true, true, 3), r.withTrimmedBottom (6).withTrimmedRight (2).toNearestInt(), juce::Justification::centredBottom, Type::Value); }
 }
 void Keys::drawBlackNote (int, juce::Graphics& g, juce::Rectangle<float> r, bool down, bool over, juce::Colour) { finish().blackKey (g, r, down, over); }
 
@@ -86,9 +87,9 @@ Look::Look()
     const auto& c = finish().c;
     setColour (juce::PopupMenu::backgroundColourId, c.key);
     setColour (juce::PopupMenu::textColourId, c.ink);
-    setColour (juce::PopupMenu::headerTextColourId, c.inkMuted);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, c.signal);
-    setColour (juce::PopupMenu::highlightedTextColourId, c.onSignal);
+    setColour (juce::PopupMenu::headerTextColourId, c.ink);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, c.hover);
+    setColour (juce::PopupMenu::highlightedTextColourId, c.onHover);
     setColour (juce::TextButton::buttonColourId, c.key);
     setColour (juce::TextButton::buttonOnColourId, c.ink);
     setColour (juce::TextButton::textColourOffId, c.ink);
@@ -113,13 +114,13 @@ juce::Typeface::Ptr Look::getTypefaceForFont (const juce::Font& f)
     return LookAndFeel_V4::getTypefaceForFont (f);
 }
 // Buttons that JUCE makes itself, in dialogs
-void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
+void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down)
 {
-    g.setColour (finish().c.ink.withMultipliedAlpha (b.isEnabled() ? 1.f : 0.45f)); finish().text (g, b.getButtonText().toUpperCase(), b.getLocalBounds().withTrimmedBottom (kShade), juce::Justification::centred, Type::Label);
+    CapState st; st.over = over ? 1.f : 0.f; st.down = down; g.setColour (finish().capInk (st).withMultipliedAlpha (b.isEnabled() ? 1.f : 0.45f)); finish().text (g, b.getButtonText().toUpperCase(), b.getLocalBounds().withTrimmedBottom (kShade), juce::Justification::centred, Type::Label);
 }
 void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
 {
-    CapState st; st.over = over; st.down = down; st.enabled = b.isEnabled(); finish().cap (g, b.getLocalBounds().withTrimmedBottom (kShade).reduced (kSide, 0).toFloat(), st);
+    CapState st; st.over = over ? 1.f : 0.f; st.down = down; st.enabled = b.isEnabled(); finish().cap (g, b.getLocalBounds().withTrimmedBottom (kShade).reduced (kSide, 0).toFloat(), st);
 }
 
 //==============================================================================
@@ -194,20 +195,33 @@ bool Control::refresh()
     last = v; lastLock = lk; lastExtra = extra; repaint(); return true;
 }
 
+bool Control::isBox() const { return compact || isMenu() || defs()[(size_t) id].kind == Bool; }
+juce::Rectangle<int> Control::box() const
+{
+    const auto r = getLocalBounds();
+    return aside ? r.withTrimmedLeft (kAside + 6).withTrimmedBottom (kShade).withTrimmedRight (kSide) : compact ? r.withTrimmedTop (18).withTrimmedBottom (kShade).reduced (kSide, 0) : r.withHeight (40).withY (12).reduced (3, 0);
+}
+juce::Rectangle<int> Control::lit() const
+{
+    if (! isBox()) return {};
+    bool lk; const float v = s.shown (id, lk);
+    return lk || (defs()[(size_t) id].kind == Bool && v > 0.5f) ? box() : juce::Rectangle<int>();
+}
+
 void Control::paint (juce::Graphics& g)
 {
     const auto& f = finish(); const auto& c = f.c;
     bool lk; const float v = s.shown (id, lk);
     const auto& d = defs()[(size_t) id];
     const bool dead = isFxKnob (id) && fxTypeOf (s.p, id) == 0, off = s.step >= 0 && ! compact && ! s.locking (id);
-    const auto r = getLocalBounds(); const float faint = off ? 0.45f : 1.f;
+    const auto r = getLocalBounds(); const float faint = off ? 0.45f : 1.f, over = pressed ? 1.f : fade.value;
+    const auto words = c.ink.interpolatedWith (c.hover, over).withMultipliedAlpha (faint);
 
-    if (compact || isMenu() || d.kind == Bool)
+    if (isBox())
     {
-        CapState st; st.on = lk || (d.kind == Bool && v > 0.5f);
-        const auto box = aside ? r.withTrimmedLeft (kAside + 6).withTrimmedBottom (kShade).withTrimmedRight (kSide) : compact ? r.withTrimmedTop (18).withTrimmedBottom (kShade).reduced (kSide, 0) : r.withHeight (40).withY (12).reduced (3, 0);
-        f.cap (g, box.toFloat(), st); g.setColour (f.capInk (st)); f.text (g, valueText (v), box.reduced (4, 0), juce::Justification::centred, Type::Value);
-        g.setColour (c.ink.withMultipliedAlpha (faint));
+        CapState st; st.on = ! lit().isEmpty(); st.over = fade.value; st.down = pressed;
+        const auto b = box(); f.cap (g, b.toFloat(), st); g.setColour (f.capInk (st)); f.text (g, valueText (v), b.reduced (4, 0), juce::Justification::centred, Type::Value);
+        g.setColour (words);
         if (aside) f.text (g, label(), r.withWidth (kAside).withTrimmedBottom (kShade), juce::Justification::centredRight, Type::Small);
         else if (compact) f.text (g, label(), r.withHeight (16).withTrimmedLeft (kSide + 1), juce::Justification::centredLeft, Type::Small);
         else f.text (g, label(), r.withTop (kDial + 2).withHeight (17), juce::Justification::centred, Type::Small);
@@ -217,24 +231,24 @@ void Control::paint (juce::Graphics& g)
     const float n = toNorm (id, v), a0 = -2.4f, a1 = 2.4f, a = a0 + n * (a1 - a0);
     const bool bip = d.lo < 0 && d.unit != "dB";
     const float from = bip ? a0 + toNorm (id, 0) * (a1 - a0) : a0;
-    // Scale: 21 dots around the knob, lit up to the value, from the centre when the range crosses zero
+    KnobState ks; ks.angle = a; ks.over = dead ? 0.f : over; ks.held = pressed && ! dead; ks.locked = lk; ks.dead = dead;
+    // Scale: 21 marks around the knob, lit up to the value, from the centre when the range crosses zero
     for (int i = 0; i <= 20; ++i)
     {
         const float t = a0 + (float) i * 0.05f * (a1 - a0); const bool in = ! dead && t >= juce::jmin (from, a) - 0.01f && t <= juce::jmax (from, a) + 0.01f;
-        const auto q = k.getCentre().getPointOnCircumference (kDial / 2 - 2.f, t); constexpr float z = 1.7f;
-        g.setColour (in ? c.signal : c.tick.withMultipliedAlpha (dead ? 0.6f : 1.f)); g.fillEllipse (q.x - z, q.y - z, z * 2, z * 2);
+        f.tick (g, k.getCentre(), kDial / 2 - 0.5f, t, in, ks);
     }
-    f.knob (g, k, a, lk, dead);
+    f.knob (g, ball, k, getPosition().toFloat(), ks);
     if (dead) return;
-    g.setColour (c.ink.withMultipliedAlpha (faint)); f.text (g, label(), r.withTop (kDial + 2).withHeight (17), juce::Justification::centred, Type::Small);
-    g.setColour (lk ? c.signal : c.ink); f.text (g, valueText (v), r.withTop (kDial + 19).withHeight (16), juce::Justification::centred, Type::Value);
+    g.setColour (words); f.text (g, label(), r.withTop (kDial + 2).withHeight (17), juce::Justification::centred, Type::Small);
+    g.setColour (c.ink.interpolatedWith (c.hover, over)); f.text (g, valueText (v), r.withTop (kDial + 19).withHeight (16), juce::Justification::centred, Type::Value);
 }
 
 void Control::mouseDown (const juce::MouseEvent& e)
 {
     moved = false; dragging = false;
     if (e.mods.isPopupMenu()) { showOptions(); return; }
-    bool lk; start = toNorm (id, s.shown (id, lk)); dragging = true;
+    bool lk; start = toNorm (id, s.shown (id, lk)); dragging = pressed = true; repaint();
 }
 void Control::mouseDrag (const juce::MouseEvent& e)
 {
@@ -255,7 +269,7 @@ void Control::mouseUp (const juce::MouseEvent&)
         if (isMenu()) showChoices();
         else if (defs()[(size_t) id].kind == Bool) { bool lk; const float v = s.shown (id, lk); if (s.locking (id)) s.write (id, v > 0.5f ? 0.f : 1.f); else s.p.setValue (id, v > 0.5f ? 0.f : 1.f); }
     }
-    dragging = false; refresh();
+    dragging = pressed = false; repaint(); refresh();
 }
 void Control::resetValue()
 {
@@ -326,71 +340,68 @@ SourceView::SourceView (Shared& x) : s (x)
     addAndMakeVisible (menu); menu.onClick = [this] { showMenu(); };
     setTitle ("Source");
 }
-void SourceView::resized() { menu.setBounds (getWidth() - 16 - 92, 10, 92, 38); base = {}; }
+void SourceView::resized() { menu.setBounds (getWidth() - 16 - 92, 10, 92, 38); }
 juce::Rectangle<int> SourceView::padArea (int i) const
 {
     auto r = waveArea(); const int w = r.getWidth() + 6;
     return juce::Rectangle<int>::leftTopRightBottom (r.getX() + i * w / 8, r.getY(), r.getX() + (i + 1) * w / 8 - 6, r.getBottom());
 }
 
-// Waveforms light a matrix of round dots
-static constexpr float kDot = 5.5f;
-static void dotWave (juce::Graphics& g, const Sample* smp, juce::Rectangle<float> r, juce::Colour lit, juce::Colour unlit)
+// A waveform is printed: solid in the middle, and falling apart towards its edge
+void SourceView::wave (juce::Graphics& g, size_t slot, const Sample* smp, juce::Rectangle<float> r, juce::Colour ink)
 {
-    const int cols = juce::jmax (1, (int) (r.getWidth() / kDot)), half = juce::jmax (1, (int) (r.getHeight() / kDot) / 2);
-    const float x0 = r.getX() + (r.getWidth() - (float) cols * kDot) / 2, mid = r.getCentreY(), d = kDot * 0.66f;
-    std::vector<float> up ((size_t) cols), dn ((size_t) cols); float peak = 0.0001f;
-    if (smp != nullptr)
+    if (waves.size() <= slot) waves.resize (slot + 1);
+    const auto at = r + getPosition().toFloat(); std::vector<float> up, dn;
+    // Reading the peaks of a long sample takes a while: only when the picture is about to change
+    auto levels = [&]
+    {
+        const int cols = juce::jmax (2, (int) (r.getWidth() / 3.f)); up.resize ((size_t) cols); dn.resize ((size_t) cols); float peak = 0.0001f; if (smp == nullptr) return;
         for (int x = 0; x < cols; ++x)
         {
             const auto n = (juce::int64) smp->length; const int a = (int) (x * n / cols), e = juce::jmax (a + 1, (int) ((x + 1) * n / cols));
             const auto m = smp->level[0].findMinMax (0, Sample::kGuard + a, e - a);
             up[(size_t) x] = juce::jmax (0.f, m.getEnd()); dn[(size_t) x] = juce::jmax (0.f, -m.getStart()); peak = juce::jmax (peak, up[(size_t) x], dn[(size_t) x]);
         }
-    juce::Path on, off;
-    for (int x = 0; x < cols; ++x)
-        for (int y = -half; y < half; ++y)
-        {
-            const float h = std::pow ((y < 0 ? up : dn)[(size_t) x] / peak, 0.7f) * (float) half; const int k = y < 0 ? -y - 1 : y;
-            const bool in = (float) k < h - 0.5f || (k == 0 && smp != nullptr);
-            (in ? on : off).addEllipse (x0 + (float) x * kDot + (kDot - d) / 2, mid + (float) y * kDot + (kDot - d) / 2, d, d);
-        }
-    g.setColour (unlit); g.fillPath (off); g.setColour (lit); g.fillPath (on);
-}
-
-void SourceView::drawBase (juce::Graphics& g, const Bank& bank)
-{
-    const auto& f = finish(); const auto& c = f.c; const int m = mode(); const auto r = waveArea().toFloat();
-    if (m == ModeSingle || m == ModeGrain) { dotWave (g, bank.single.get(), r, c.lit, c.screenOff); return; }
-    if (m == ModeKit)
+        for (auto* v : { &up, &dn }) for (auto& q : *v) q = std::pow (q / peak, 0.7f);
+    };
+    finish().print (g, waves[slot], r, getPosition().toFloat(), ink, (juce::int64) (juce::pointer_sized_int) smp, [&] (float x, float y)
     {
-        for (int i = 0; i < 8; ++i)
-        {
-            const auto b = padArea (i).toFloat(); const bool sel = i == s.pad;
-            f.tile (g, b, sel);
-            dotWave (g, bank.pads[i].get(), b.reduced (8, 28), sel ? c.onLit : c.lit, sel ? c.onLit.withAlpha (0.16f) : c.screenOff);
-            g.setColour (sel ? c.onLit : c.screenInk);
-            f.text (g, bank.pads[i] != nullptr ? bank.pads[i]->name.toUpperCase() : "EMPTY", b.reduced (10, 0).withTop (b.getBottom() - 27).withHeight (18).toNearestInt(), juce::Justification::centredLeft, Type::Label);
-            g.setColour (sel ? c.onLit : c.screenInk); f.text (g, juce::MidiMessage::getMidiNoteName (kPadBaseNote + i, true, true, 3), b.reduced (10, 0).withHeight (18).translated (0, 7).toNearestInt(), juce::Justification::centredLeft, Type::Value);
-        }
-        return;
+        if (up.empty()) levels();
+        const float u = (x - at.getX()) / at.getWidth() * (float) (up.size() - 1), d = std::abs (y - at.getCentreY()) / (at.getHeight() / 2); if (u < 0 || u > (float) (up.size() - 1) || d > 1) return 0.f;
+        const auto& l = y < at.getCentreY() ? up : dn; const auto i = (size_t) u; const float next = l[juce::jmin (i + 1, l.size() - 1)], v = l[i] + (next - l[i]) * (u - (float) i);
+        return d < v ? 0.2f + 0.76f * std::pow (1.f - d / v, 0.8f) : std::abs (y - at.getCentreY()) < 3.f ? 0.5f : 0.f;
+    });
+}
+void SourceView::paintKit (juce::Graphics& g, const Bank& bank)
+{
+    const auto& f = finish();
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto b = padArea (i).toFloat(); const bool sel = i == s.pad, down = note == kPadBaseNote + i; const auto ink = f.tileInk (sel, down);
+        f.tile (g, b, sel, i == hot ? fade.value : 0.f, down);
+        wave (g, (size_t) i, bank.pads[i].get(), b.reduced (8, 28), ink);
+        g.setColour (ink); f.text (g, bank.pads[i] != nullptr ? bank.pads[i]->name.toUpperCase() : "EMPTY", b.reduced (10, 0).withTop (b.getBottom() - 27).withHeight (18).toNearestInt(), juce::Justification::centredLeft, Type::Label);
+        f.text (g, juce::MidiMessage::getMidiNoteName (kPadBaseNote + i, true, true, 3), b.reduced (10, 0).withHeight (18).translated (0, 7).toNearestInt(), juce::Justification::centredLeft, Type::Value);
     }
-    // Multisamples: a composition of blocks, keys across and velocity upwards
-    const float kw = r.getWidth() / 128.f, vh = r.getHeight() / 128.f; int i = 0;
+    f.bleed (g, edge, padArea (s.pad).toFloat(), getPosition().toFloat(), f.c.screenInk);
+}
+void SourceView::paintMulti (juce::Graphics& g, const Bank& bank)
+{
+    // A composition of blocks, keys across and velocity upwards
+    const auto& f = finish(); const auto r = waveArea().toFloat(); const float kw = r.getWidth() / 128.f, vh = r.getHeight() / 128.f; size_t i = 0;
     for (auto& z : bank.multi)
     {
         const auto b = juce::Rectangle<float>::leftTopRightBottom (r.getX() + (float) z.lo * kw, r.getBottom() - (float) (z.vhi + 1) * vh, r.getX() + (float) (z.hi + 1) * kw, r.getBottom() - (float) z.vlo * vh).withTrimmedRight (3).withTrimmedTop (z.vhi < 127 ? 3.f : 0.f);
-        const int tone = (i * 5 + (z.vlo > 0 ? 2 : 0)) % 7; ++i;
-        g.setColour (tone == 0 ? c.signal : tone == 3 ? c.lit : tone == 5 ? c.screenInk : c.screenRaised); g.fillRect (b);
-        const bool pale = tone == 3 || tone == 5;
-        if (b.getWidth() > 60) dotWave (g, z.sample.get(), b.reduced (5, 4), pale ? c.onLit : tone == 0 ? c.onSignal : c.lit, juce::Colours::transparentBlack);
-        else if (b.getWidth() > 24 && b.getHeight() > 20) { g.setColour (pale ? c.onLit : tone == 0 ? c.onSignal : c.screenInk); f.text (g, juce::MidiMessage::getMidiNoteName (juce::roundToInt (z.root), true, true, 3), b.reduced (4, 3).toNearestInt(), juce::Justification::bottomLeft, Type::Value); }
+        const bool dark = (i * 5 + (z.vlo > 0 ? 2 : 0)) % 7 == 3; const auto ink = f.tileInk (dark, false); f.tile (g, b, dark, 0, false);
+        if (b.getWidth() > 60) wave (g, i, z.sample.get(), b.reduced (5, 4), ink);
+        else if (b.getWidth() > 24 && b.getHeight() > 20) { g.setColour (ink); f.text (g, juce::MidiMessage::getMidiNoteName (juce::roundToInt (z.root), true, true, 3), b.reduced (4, 3).toNearestInt(), juce::Justification::bottomLeft, Type::Value); }
+        ++i;
     }
 }
 
 void SourceView::paint (juce::Graphics& g)
 {
-    const auto& f = finish(); const auto& c = f.c; f.well (g, getLocalBounds().withTrimmedBottom (1).toFloat());
+    const auto& f = finish(); const auto& c = f.c; f.well (g, getLocalBounds().toFloat());
     const int m = mode(); const auto bank = s.p.bank(); if (bank == nullptr) return;
     const auto r = waveArea(); auto& en = s.p.engine;
     const juce::String title = m == ModeKit ? bank->kitName : m == ModeMulti ? bank->multiName : bank->single != nullptr ? bank->single->name : juce::String ("No sample");
@@ -398,54 +409,70 @@ void SourceView::paint (juce::Graphics& g)
     if (m == ModeMulti) info = juce::String (bank->multi.size()) + (bank->multi.size() == 1 ? " zone" : " zones");
     else if (m == ModeKit) info = "Pad " + juce::String (s.pad + 1) + (bank->pads[s.pad] != nullptr ? ": " + bank->pads[s.pad]->name : juce::String());
     else if (bank->single != nullptr) info = juce::String (bank->single->length / bank->single->sampleRate, 2) + " s, root " + juce::MidiMessage::getMidiNoteName (juce::roundToInt (bank->single->root), true, true, 3);
-    g.setColour (c.screenInk); const float tx = dotText (g, title.substring (0, 32), 17, 16, 3.2f) + 14;
-    g.setColour (c.screenInk); f.text (g, s.p.loading ? "Loading..." : info, { (int) tx, 14, 420, 24 }, juce::Justification::centredLeft, Type::Value);
-
-    if (base.isNull() || baseOf != bank.get() || baseW != getWidth() || baseMode != m || basePad != s.pad)
-    {
-        base = juce::Image (juce::Image::ARGB, getWidth() * 2, getHeight() * 2, true);
-        juce::Graphics bg (base); bg.addTransform (juce::AffineTransform::scale (2)); drawBase (bg, *bank);
-        baseOf = bank.get(); baseW = getWidth(); baseMode = m; basePad = s.pad;
-    }
-    g.drawImage (base, getLocalBounds().toFloat());
+    g.setColour (c.screenInk); const float tx = dotText (g, title.substring (0, 32), 17, 15, 3.5f) + 10;
+    f.text (g, s.p.loading ? "Loading..." : info, { (int) tx, 14, 420, 24 }, juce::Justification::centredLeft, Type::Value);
 
     if (m == ModeSingle || m == ModeGrain)
     {
+        wave (g, 0, bank->single.get(), r.toFloat(), c.screenInk);
         bool lk; auto xOf = [&] (float v) { return (float) r.getX() + v * (float) r.getWidth(); };
         const float st = s.shown (START, lk), e = s.shown (END, lk), y = (float) r.getY(), h = (float) r.getHeight();
-        g.setColour (c.screen.withAlpha (0.8f)); g.fillRect (xOf (0), y, xOf (st) - xOf (0), h); g.fillRect (xOf (e), y, xOf (1) - xOf (e), h);
-        auto handle = [&] (float v, juce::Colour col, bool top)
+        auto veil = [&] (float a, float b, float alpha) { g.setColour (c.screen.withAlpha (alpha)); g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xOf (a) - (a <= 0 ? 4.f : 0.f), y, xOf (b) + (b >= 1 ? 4.f : 0.f), y + h)); };
+        veil (0, st, 0.8f); veil (e, 1, 0.8f);
+        auto handle = [&] (float v, int id, bool top)
         {
-            const float x = xOf (v); g.setColour (col); g.fillRect (x - 1, y, 2.f, h);
-            if (top) g.fillRect (x - 6, y, 12.f, 9.f); else g.fillEllipse (x - 6, y + h - 12, 12, 12);
+            const float x = xOf (v); g.setColour (c.screenInk.interpolatedWith (c.hover, grab == id ? 1.f : hot == id ? fade.value : 0.f)); g.fillRect (x - 1, y, 2.f, h);
+            if (top) g.fillRect (x - 6, y, 12.f, 9.f); else g.fillRect (x - 6, y + h - 9, 12.f, 9.f);
         };
         if (m == ModeGrain)
         {
+            // What the grains read stays dark; the rest of the sound steps back
             const float gp = st + s.shown (GPOS, lk) * (e - st), sp = s.shown (GSPRAY, lk) * 0.5f * (e - st);
-            g.setColour (c.signal.withAlpha (0.5f)); g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xOf (juce::jmax (st, gp - sp)), y, xOf (juce::jmin (e, gp + sp)), y + h));
-            handle (gp, c.screenInk, false);
+            veil (st, juce::jmax (st, gp - sp), 0.55f); veil (juce::jmin (e, gp + sp), e, 0.55f); handle (gp, GPOS, false);
         }
-        handle (st, c.screenInk, true); handle (e, c.screenInk, true);
-        if (m == ModeSingle && s.shown (LOOP, lk) > 0.5f) handle (s.shown (LSTART, lk), c.lit, false);
+        handle (st, START, true); handle (e, END, true);
+        if (m == ModeSingle && s.shown (LOOP, lk) > 0.5f) handle (s.shown (LSTART, lk), LSTART, false);
         g.setColour (c.screenInk);
         for (auto& v : en.shown) { const float x = v.load(); if (x >= 0) g.fillRect (xOf (juce::jmin (1.f, x)) - 1.5f, y, 3.f, h); }
     }
     else if (m == ModeMulti)
     {
-        const float kw = (float) r.getWidth() / 128.f;
+        paintMulti (g, *bank); const float kw = (float) r.getWidth() / 128.f;
         g.setColour (c.screenInk);
         for (auto& v : en.shownNote) if (const int n = v.load(); n >= 0) g.fillRect ((float) r.getX() + (float) n * kw, (float) r.getY(), 4.f, (float) r.getHeight());
-        if (bank->multi.empty()) { g.setColour (c.screenMuted); f.text (g, "Drop a folder of samples with the note in each name", r, juce::Justification::centred, Type::Body); }
+        if (bank->multi.empty()) f.text (g, "Drop a folder of samples with the note in each name", r, juce::Justification::centred, Type::Body);
     }
     else
+    {
+        paintKit (g, *bank);
         for (int i = 0; i < 8; ++i)
-            if (const float lit = en.padLight[(size_t) i].load(); lit > 0.02f) { const auto b = padArea (i).toFloat(); const float z = 34 * lit; g.setColour (i == s.pad ? c.onLit : c.screenInk); g.fillEllipse (b.getRight() - 9 - z, b.getY() + 8, z, z); }
-    if (over) { g.setColour (c.lit); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2), 8.f, 4.f); }
+            if (const float light = en.padLight[(size_t) i].load(); light > 0.02f) { const auto b = padArea (i).toFloat(); const float z = 34 * light; g.setColour (f.tileInk (i == s.pad, note == kPadBaseNote + i)); g.fillEllipse (b.getRight() - 9 - z, b.getY() + 8, z, z); }
+    }
+    if (over) { g.setColour (c.hover); g.drawRect (getLocalBounds().toFloat(), 4.f); }
 }
 
+int SourceView::handleAt (juce::Point<int> q) const
+{
+    const auto r = waveArea(); const int m = mode(); if ((m != ModeSingle && m != ModeGrain) || ! r.expanded (10, 0).contains (q)) return 0;
+    bool lk; int id = 0; const float x = (float) (q.x - r.getX()) / (float) r.getWidth(); float best = 14.f / (float) r.getWidth();
+    auto test = [&] (float v, int k) { if (std::abs (v - x) < best) { best = std::abs (v - x); id = k; } };
+    test (s.shown (START, lk), START); test (s.shown (END, lk), END);
+    if (m == ModeSingle && s.shown (LOOP, lk) > 0.5f && q.y > r.getCentreY()) test (s.shown (LSTART, lk), LSTART);
+    return m == ModeGrain && id == 0 ? (int) GPOS : id;
+}
+int SourceView::spotAt (juce::Point<int> q) const
+{
+    if (mode() == ModeKit) { for (int i = 0; i < 8; ++i) if (padArea (i).contains (q)) return i; return -1; }
+    const int id = handleAt (q); return id == 0 ? -1 : id;
+}
+void SourceView::mouseMove (const juce::MouseEvent& e)
+{
+    const int n = spotAt (e.getPosition()); if (n >= 0 && n != hot) { hot = n; repaint(); }
+    fade.to (n >= 0 && ! e.source.isTouch());
+}
 void SourceView::mouseDown (const juce::MouseEvent& e)
 {
-    grab = 0; const int m = mode(); const auto r = waveArea(); bool lk;
+    grab = 0; const int m = mode(); const auto r = waveArea();
     if (m == ModeKit)
     {
         for (int i = 0; i < 8; ++i)
@@ -464,12 +491,7 @@ void SourceView::mouseDown (const juce::MouseEvent& e)
         if (r.contains (e.getPosition())) { note = juce::jlimit (0, 127, (e.x - r.getX()) * 128 / r.getWidth()); s.p.keyboard.noteOn (1, note, juce::jlimit (0.05f, 1.f, (float) (r.getBottom() - e.y) / (float) r.getHeight())); }
         return;
     }
-    if (! r.expanded (10, 0).contains (e.getPosition())) return;
-    const float x = (float) (e.x - r.getX()) / (float) r.getWidth(), tol = 14.f / (float) r.getWidth();
-    float best = tol; auto test = [&] (float v, int id) { if (std::abs (v - x) < best) { best = std::abs (v - x); grab = id; } };
-    test (s.shown (START, lk), START); test (s.shown (END, lk), END);
-    if (m == ModeSingle && s.shown (LOOP, lk) > 0.5f && e.y > r.getCentreY()) test (s.shown (LSTART, lk), LSTART);
-    if (m == ModeGrain && grab == 0) grab = GPOS;
+    grab = handleAt (e.getPosition());
     if (grab != 0 && ! s.locking (grab)) s.p.param (grab)->beginChangeGesture();
     if (grab != 0) drag (e);
 }
@@ -488,7 +510,7 @@ void SourceView::mouseUp (const juce::MouseEvent&)
 {
     if (note >= 0) { s.p.keyboard.noteOff (1, note, 0); note = -1; }
     if (grab != 0 && ! s.locking (grab)) s.p.param (grab)->endChangeGesture();
-    grab = 0;
+    grab = 0; repaint();
 }
 void SourceView::filesDropped (const juce::StringArray& f, int x, int y)
 {
@@ -561,6 +583,15 @@ juce::Rectangle<int> StepGrid::cell (int i) const
     return juce::Rectangle<float> (x, 3, w, (float) (getHeight() - 3 - kShade)).toNearestInt();
 }
 int StepGrid::at (juce::Point<int> q) const { for (int i = 0; i < 15; ++i) if (q.x < cell (i).getRight() + 2) return i + s.page * 16; return 15 + s.page * 16; }
+void StepGrid::lit (juce::Array<juce::Rectangle<int>>& out) const
+{
+    const auto pat = s.p.heardPattern(); const bool kit = (int) s.p.value (MODE) == ModeKit; const int len = (int) s.p.value (SLEN);
+    for (int i = 0; i < 16; ++i)
+    {
+        const int n = i + s.page * 16; const auto& st = pat.steps[(size_t) n];
+        if (n < len && (n == lastPlay || (kit ? st.has (kPadBaseNote + s.pad) : st.numNotes > 0))) out.add (cell (i) + getPosition());
+    }
+}
 void StepGrid::paint (juce::Graphics& g)
 {
     const auto pat = s.p.heardPattern(); const bool kit = (int) s.p.value (MODE) == ModeKit; const int len = (int) s.p.value (SLEN); const auto& f = finish(); const auto& c = f.c;
@@ -568,23 +599,23 @@ void StepGrid::paint (juce::Graphics& g)
     {
         const int n = i + s.page * 16; const auto& st = pat.steps[(size_t) n]; const auto r = cell (i);
         const bool on = kit ? st.has (kPadBaseNote + s.pad) : st.numNotes > 0, other = kit && ! on && st.numNotes > 0;
-        CapState cs; cs.playing = n == lastPlay; cs.selected = n == s.step; cs.enabled = n < len; const float a = cs.enabled ? 1.f : 0.45f;
-        f.cap (g, r.toFloat(), cs); const auto front = f.capInk (cs).withMultipliedAlpha (a);
+        CapState cs; cs.playing = n == lastPlay; cs.selected = n == s.step; cs.enabled = n < len; cs.down = n == down; cs.over = i == hot ? fade.value : 0.f; const float a = cs.enabled ? 1.f : 0.45f;
+        f.cap (g, r.toFloat(), cs); const auto front = f.capInk (cs).withMultipliedAlpha (a); const bool filled = cs.playing || cs.down;
         g.setColour (front); f.text (g, juce::String (n + 1), r.reduced (8, 6).withHeight (14), juce::Justification::centredLeft, Type::Value);
-        // A note is a disc: the harder, the larger
-        const float z = on ? 20.f + 18.f * (float) st.vel / 127.f : 9.f; const auto dot = juce::Rectangle<float> (z, z).withCentre ({ (float) r.getCentreX(), (float) r.getY() + (float) r.getHeight() * 0.56f });
-        g.setColour (cs.playing ? front : (on ? c.signal : c.tick).withMultipliedAlpha (a));
-        if (other) g.drawEllipse (dot.expanded (1), 2.5f); else g.fillEllipse (dot);      // a ring: another pad plays here
-        if (on && ! kit) { g.setColour (cs.playing ? c.ink : c.onSignal); f.text (g, juce::MidiMessage::getMidiNoteName (st.notes[0], true, true, 3), dot.toNearestInt().withSizeKeepingCentre (34, 16), juce::Justification::centred, Type::Value); }
+        // A note is a diamond: the harder, the larger. An outline: another pad plays here.
+        const auto o = juce::Point<float> ((float) r.getCentreX(), (float) r.getY() + (float) r.getHeight() * 0.56f); const float z = on ? 26.f + 14.f * (float) st.vel / 127.f : other ? 14.f : 11.f;
+        g.setColour (filled || on || other || cs.over > 0 ? front : c.tick.withMultipliedAlpha (a)); f.note (g, o, z, other);
+        if (on && ! kit) { g.setColour (filled ? cs.down ? c.hover : c.signal : c.onSignal); f.text (g, juce::MidiMessage::getMidiNoteName (st.notes[0], true, true, 3), juce::Rectangle<float> (34, 16).withCentre (o).toNearestInt(), juce::Justification::centred, Type::Value); }
+        g.setColour (front);
         if (st.numNotes > 0)
         {
             juce::String info;
             if (st.cond) info << condNames()[st.cond] << " ";
             if (st.retrig > 1) info << "x" << (int) st.retrig << " ";
             if (on && ! kit && st.numNotes > 1) info << "+" << st.numNotes - 1;
-            g.setColour (front); f.text (g, info.trim(), r.reduced (6, 3).removeFromBottom (14), juce::Justification::centredLeft, Type::Value);
+            f.text (g, info.trim(), r.reduced (6, 3).removeFromBottom (14), juce::Justification::centredLeft, Type::Value);
         }
-        if (st.numLocks > 0) { g.setColour (cs.playing ? front : c.signal.withMultipliedAlpha (a)); g.fillRect (r.getRight() - 16, r.getY() + 8, 9, 9); }
+        if (st.numLocks > 0) g.fillRect (r.getRight() - 16, r.getY() + 8, 9, 9);
     }
 }
 bool StepGrid::canEdit()
@@ -608,11 +639,11 @@ void StepGrid::toggle (int n)
     if (s.p.value (SEQ) < 0.5f) s.p.setValue (SEQ, 1);
     repaint();
 }
-void StepGrid::mouseDown (const juce::MouseEvent& e) { down = at (e.getPosition()); held = false; if (e.mods.isPopupMenu()) { select (down); down = -1; } else startTimer (380); }
+void StepGrid::mouseDown (const juce::MouseEvent& e) { down = at (e.getPosition()); held = false; if (e.mods.isPopupMenu()) { select (down); down = -1; } else { startTimer (380); repaint(); } }
 void StepGrid::timerCallback() { stopTimer(); if (down >= 0) { held = true; if (s.step != down) select (down); } }
 void StepGrid::mouseUp (const juce::MouseEvent& e)
 {
-    stopTimer(); if (down < 0 || held || at (e.getPosition()) != down) { down = -1; return; }
+    stopTimer(); repaint(); if (down < 0 || held || at (e.getPosition()) != down) { down = -1; return; }
     if (editMode || s.step >= 0) select (down); else toggle (down);
     down = -1;
 }
@@ -631,8 +662,8 @@ void StepField::paint (juce::Graphics& g)
         case Retrig: l = "Retrigs"; t = "x" + juce::String ((int) st.retrig); break;
         case Micro: l = "Microtiming"; t = (st.micro > 0 ? "+" : "") + juce::String (juce::roundToInt (st.micro * 100)) + " %"; break;
     }
-    const auto& f = finish(); const auto r = getLocalBounds(), b = r.withTrimmedTop (18).withTrimmedBottom (kShade).reduced (kSide, 0); const CapState cs;
-    g.setColour (f.c.ink); f.text (g, l.toUpperCase(), r.withHeight (16).withTrimmedLeft (kSide + 1), juce::Justification::centredLeft, Type::Small);
+    const auto& f = finish(); const auto r = getLocalBounds(), b = r.withTrimmedTop (18).withTrimmedBottom (kShade).reduced (kSide, 0); CapState cs; cs.over = fade.value; cs.down = pressed;
+    g.setColour (f.c.ink.interpolatedWith (f.c.hover, pressed ? 1.f : fade.value)); f.text (g, l.toUpperCase(), r.withHeight (16).withTrimmedLeft (kSide + 1), juce::Justification::centredLeft, Type::Small);
     f.cap (g, b.toFloat(), cs); g.setColour (f.capInk (cs)); f.text (g, t.trim(), b.reduced (6, 0), juce::Justification::centred, Type::Value);
 }
 void StepField::mouseDown (const juce::MouseEvent&)
@@ -641,7 +672,7 @@ void StepField::mouseDown (const juce::MouseEvent&)
     const auto st = s.p.step (s.step);
     start = kind == Vel ? st.vel : kind == Len ? st.length : kind == Retrig ? st.retrig : kind == Micro ? st.micro : 0;
     for (int i = 0; i < kMaxNotes; ++i) startNotes[i] = st.notes[i];
-    if (kind != Cond) return;
+    if (kind != Cond) { pressed = true; repaint(); return; }
     juce::PopupMenu m; for (int i = 0; i < condNames().size(); ++i) m.addItem (i + 1, condNames()[i], true, i == st.cond);
     juce::Component::SafePointer<StepField> self (this); const int step = s.step;
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (28).withMaximumNumColumns (2), [self, step] (int r)
@@ -669,11 +700,11 @@ void StepField::mouseDrag (const juce::MouseEvent& e)
 }
 
 //==============================================================================
-void InfoButton::paintButton (juce::Graphics& g, bool over, bool down)
+void InfoButton::paintButton (juce::Graphics& g, bool, bool down)
 {
-    const auto& f = finish(); CapState st; st.over = over; st.down = down; const auto r = getLocalBounds().withSizeKeepingCentre (36, 36); f.roundCap (g, r.toFloat(), st);
-    g.setColour (down ? f.c.onSignal : f.c.ink); 
-    const float x = (float) r.getCentreX(), y = (float) r.getCentreY(); g.fillEllipse (x - 2, y - 8, 4, 4); g.fillRect (x - 3.5f, y - 2, 5.f, 2.5f); g.fillRect (x - 1.5f, y - 2, 3.f, 9.f); g.fillRect (x - 4.5f, y + 5, 9.f, 2.5f);
+    // The last thing in the header, and the quietest
+    const auto& c = finish().c; const auto o = getLocalBounds().toFloat().getCentre(); g.setColour (c.ink.withAlpha (0.55f).interpolatedWith (c.hover, down ? 1.f : fade.value));
+    g.fillRect (o.x - 1.5f, o.y - 6, 3.f, 3.f); g.fillRect (o.x - 3, o.y - 1, 4.5f, 2.f); g.fillRect (o.x - 1.f, o.y - 1, 2.5f, 7.f); g.fillRect (o.x - 3, o.y + 4.5f, 6.5f, 2.f);
 }
 
 AboutPanel::AboutPanel() { setWantsKeyboardFocus (true); setTitle ("About Tonework"); }
@@ -739,11 +770,11 @@ void Content::resized()
 {
     // Header, display, keys, pages, controls, playing surface. Caps are 44 high; the extra is their shadow.
     constexpr int m = 16, ch = kCap + kShade; auto r = getLocalBounds(); about.setBounds (r);
-    auto top = r.removeFromTop (kHeader).withTrimmedTop (10).withHeight (ch); top.removeFromLeft (kHeader + 14 + kName);
-    info.setBounds (top.removeFromLeft (48).withHeight (kCap)); top.removeFromLeft (8);
-    prev.setBounds (top.removeFromLeft (46)); name.setBounds (top.removeFromLeft (196)); next.setBounds (top.removeFromLeft (46)); top.removeFromLeft (10);
-    for (auto& b : modes) b.setBounds (top.removeFromLeft (96));
-    top.removeFromRight (m); meterArea = top.removeFromRight (14).withHeight (kCap); top.removeFromRight (14); play.setBounds (top.removeFromRight (104));
+    auto top = r.removeFromTop (kHeader).withTrimmedTop (10).withHeight (ch); top.removeFromLeft (kHeader + 16 + kName + 14);
+    prev.setBounds (top.removeFromLeft (46)); name.setBounds (top.removeFromLeft (226)); next.setBounds (top.removeFromLeft (46)); top.removeFromLeft (6);
+    for (auto& b : modes) b.setBounds (top.removeFromLeft (&b == &modes[0] || &b == &modes[3] ? 108 : &b == &modes[2] ? 88 : 100));
+    top.removeFromRight (8); info.setBounds (top.removeFromRight (32).withHeight (kCap)); top.removeFromRight (4); meterArea = top.removeFromRight (14).withHeight (kCap); top.removeFromRight (10);
+    play.setBounds (top.removeFromRight (110).translated (0, -4).withHeight (kCap + 8 + kShade));
     r.reduce (m, 0); r.removeFromTop (10); source.setBounds (r.removeFromTop (214)); r.removeFromTop (8);
     keys.setBounds (r.removeFromTop (58)); keys.setKeyWidth ((float) keys.getWidth() / 50.f); r.removeFromTop (8);
     r = r.expanded (kSide, 0);
@@ -796,13 +827,13 @@ void Content::layoutPage()
 {
     frames.clear(); if (groups.empty() || pageArea.isEmpty()) return;
     int cols = 0; for (auto& g : groups) cols += g.cols;
-    const float cw = (float) pageArea.getWidth() / (float) cols; float x = (float) pageArea.getX(); size_t k = 0; constexpr int head = 34; const int rh = (pageArea.getHeight() - head) / 2;
+    const float cw = (float) (pageArea.getWidth() - kGap * ((int) groups.size() - 1)) / (float) cols; float x = (float) pageArea.getX(); size_t k = 0; constexpr int head = 34; const int rh = (pageArea.getHeight() - head) / 2;
     for (auto& g : groups)
     {
         const float w = cw * (float) g.cols, iw = (w - 10) / (float) g.cols; frames.push_back (juce::Rectangle<float> (x, (float) pageArea.getY(), w, (float) pageArea.getHeight()).toNearestInt());
         for (size_t i = 0; i < g.params.size(); ++i)
             controls[k++]->setBounds ((int) (x + 5 + iw * (float) ((int) i % g.cols)), pageArea.getY() + head + rh * ((int) i / g.cols), (int) iw, juce::jmin (rh, 100));
-        x += w;
+        x += w + kGap;
     }
     if (page == 4) { auto f = frames[2].withTrimmedTop (head + 4).reduced (12, 0).withHeight (kCap + kShade); fresh.setBounds (f.removeFromLeft (f.getWidth() / 2 - 2)); write.setBounds (f.withTrimmedLeft (4)); }
 }
@@ -847,10 +878,10 @@ void Content::paint (juce::Graphics& g)
 {
     const auto& f = finish(); const auto& c = f.c;
     f.chassis (g, getLocalBounds());
-    g.setColour (c.rule); g.fillRect (0, kHeader - 1, getWidth(), 1);
+    g.setColour (c.line); g.fillRect (0, kHeader - 1, getWidth(), 1);
     // Mark: a square within a square
     g.setColour (c.signal); g.fillRect (0, 0, kHeader, kHeader); g.setColour (c.onSignal); g.fillRect (kHeader / 4, kHeader / 4, kHeader / 2, kHeader / 2);
-    g.setColour (f.nameInk()); f.text (g, "TONEWORK", { kHeader + 16, 0, kName, kHeader }, juce::Justification::centredLeft, Type::Name);
+    g.setColour (c.signal); f.text (g, "TONEWORK", { kHeader + 16, 0, kName, kHeader }, juce::Justification::centredLeft, Type::Name);
     for (int ch = 0; ch < 2; ++ch)
         for (int i = 0; i < 9; ++i)
         {
@@ -859,8 +890,8 @@ void Content::paint (juce::Graphics& g)
         }
     for (size_t i = 0; i < frames.size(); ++i)
     {
-        f.section (g, frames[i]);
-        g.setColour (c.ink); f.text (g, groups[i].title.toUpperCase(), frames[i].reduced (14, 8).withHeight (20), juce::Justification::centredLeft, Type::Title);
+        const auto title = groups[i].title.toUpperCase(); f.section (g, frames[i], f.width (title, Type::Title));
+        g.setColour (c.ink); f.text (g, title, frames[i].reduced (14, 8).withHeight (20), juce::Justification::centredLeft, Type::Title);
     }
     if (page == 4 && frames.size() > 2)
     {
@@ -870,6 +901,34 @@ void Content::paint (juce::Graphics& g)
     if (shared.step >= 0) { g.setColour (c.signal); f.text (g, "STEP " + juce::String (shared.step + 1), { seqArea.getX() + 4, seqArea.getY() + 18, 110, 40 }, juce::Justification::centredLeft, Type::Title); }
     const auto msg = toastTicks > 0 ? toast : shared.step >= 0 ? juce::String ((int) p.value (MODE) == ModeKit ? "Move a control to lock it on this step." : "Move a control to lock it on this step. Play a key to change the note.") : juce::String();
     if (msg.isNotEmpty()) { g.setColour (c.signal); f.text (g, msg, messageArea, juce::Justification::centredLeft, Type::Small, 2); }
+    else
+    {
+        // The free space beside the page buttons: a crescendo, which swells while the sequencer runs
+        const auto r = messageArea.toFloat().withTrimmedLeft (16).withTrimmedRight (6); const float t = (float) (swell % 6283) * 0.33f;
+        f.print (g, strip, r, {}, c.signal, swell, [r, t] (float x, float y)
+        {
+            const float u = (x - r.getX()) / r.getWidth(), d = std::abs (y - r.getCentreY()) / (r.getHeight() / 2), e = juce::jlimit (0.f, 1.f, (u - d) * r.getHeight() / 10 + 0.3f);
+            return u <= 0 || u > 1 || d > 1 ? 0.f : e * e * (3 - 2 * e) * juce::jlimit (0.f, 0.95f, (0.1f + 0.72f * u) * (1.f - 0.55f * (d / u) * (d / u)) * (t > 0 ? 1.f + 0.3f * std::sin (u * 16 - t) : 1.f));
+        });
+    }
+}
+
+juce::Array<juce::Rectangle<int>> Content::lit() const
+{
+    juce::Array<juce::Rectangle<int>> out;
+    auto add = [&] (const Cap& b) { if (b.isVisible() && b.isEnabled() && b.getToggleState()) out.add (b.face() + b.getPosition()); };
+    for (auto& b : modes) add (b);
+    for (auto& b : tabs) add (b);
+    for (auto& b : pages) add (b);
+    add (play); add (edit); grid.lit (out);
+    for (auto& k : controls) if (const auto b = k->lit(); ! b.isEmpty()) out.add (b + k->getPosition());
+    return out;
+}
+void Content::paintOverChildren (juce::Graphics& g)
+{
+    if (about.isVisible()) return;
+    const auto& f = finish(); if (edges.size() > 200) edges.clear();
+    for (const auto& r : lit()) f.bleed (g, edges[((juce::int64) r.getX() << 36) | ((juce::int64) r.getY() << 24) | (r.getWidth() << 12) | r.getHeight()], r.toFloat(), {}, f.c.signal);
 }
 
 void Content::timerCallback()
@@ -892,6 +951,9 @@ void Content::timerCallback()
     repaint (meterArea.expanded (2));
     if (auto m = p.takeMessage(); m.isNotEmpty()) { toast = m; toastTicks = 150; repaint(); }
     if (toastTicks > 0 && --toastTicks == 0) repaint();
+    if (const int wave = grid.lastPlay < 0 ? 0 : 1 + (int) (juce::Time::getMillisecondCounter() / 66) % 6282; wave != swell) { swell = wave; repaint (messageArea); }
+    // The dots around a lit control fall outside its own area
+    if (const auto now = lit(); now != glow) { for (auto& r : glow) if (! now.contains (r)) repaint (r.expanded (8)); for (auto& r : now) if (! glow.contains (r)) repaint (r.expanded (8)); glow = now; }
 
     // With a step selected, the keys you play become its notes
     const auto rd = p.noteFifo.read (p.noteFifo.getNumReady());

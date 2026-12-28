@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <title>Tonework playground</title>
-<meta name="claude:search" content="Tonework is a musical instrument you play in the browser: samples, multisamples, an 8-pad drum kit and granular synthesis, with effects, modulation, an arpeggiator and a 64-step sequencer with parameter locks. Recorded piano, strings, vibraphone, kalimba, pipe organ, harp and percussion. Looks like a painted metal device: pale grey, white moulded knobs, plotter lettering, cobalt blue, with dot-matrix waveforms on a dark display. By Groovedaal. Also: sampler, groovebox, web synth, drum machine.">
+<meta name="claude:search" content="Tonework is a musical instrument you play in the browser: samples, multisamples, an 8-pad drum kit and granular synthesis, with effects, modulation, an arpeggiator and a 64-step sequencer with parameter locks. Recorded piano, strings, vibraphone, kalimba, pipe organ, harp and percussion. Looks printed: knobs and waveforms in halftone dots, cobalt blue on near black, plotter lettering, with a bright blue display. By Groovedaal. Also: sampler, groovebox, web synth, drum machine.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="finish.css">
 <style>
 /* Structure only. Colours, type and materials come from finish.css, so another finish needs no change here. */
-:root{color-scheme:light}
+:root{color-scheme:dark}
+#panel{position:relative}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-bottom:170px;-webkit-text-size-adjust:100%}
 body{margin:0;color:var(--ink);font:var(--text-body);overflow-x:clip;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
@@ -17,14 +18,14 @@ button,select{margin:0;border:0;color:var(--ink);font:var(--text-label);touch-ac
 .cap{color:var(--on-key);height:var(--cap);padding:0 14px;white-space:nowrap}button.cap{text-transform:uppercase}.cap svg{fill:currentColor;flex:none}
 select.cap{width:100%;padding:0 32px 0 14px;font:var(--text-preset);-webkit-appearance:none;appearance:none;text-overflow:ellipsis}
 .select{position:relative;display:block}.select::after{content:"";position:absolute;right:13px;top:19px;border:5px solid #0000;border-top:6px solid;border-bottom:0;pointer-events:none}
-option{color:#11161b;background:#fff}
+option{color:var(--ink);background:var(--chassis)}
 :focus{outline:none}:focus-visible{outline:3px solid var(--signal);outline-offset:3px}.screen :focus-visible{outline-color:var(--lit)}
 button:disabled{opacity:.45}
 .row,.seg{display:flex}.seg .cap{flex:1}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;border-bottom:1px solid var(--rule);padding-right:16px}
 h1{display:flex;align-items:center;gap:18px;height:var(--header);font:var(--text-name);letter-spacing:var(--text-name-ls);color:var(--signal)}
 h1 svg{display:block;width:64px;height:64px;flex:none}
-#infoBtn{width:44px;padding:0;margin-left:8px;display:grid;place-items:center}
+#infoBtn{width:44px;height:44px;padding:0;margin-right:-14px;display:grid;place-items:center}#infoBtn svg{fill:currentColor}
 .preset{display:flex;flex:1 1 280px;gap:4px;padding:10px 0;max-width:420px}.preset .select{flex:1}.preset button{flex:none;width:44px;padding:0;display:grid;place-items:center}
 .modes{flex:1 1 400px;max-width:520px;margin-left:auto;padding:10px 0}
 .modes button{padding:0 6px;display:flex;align-items:center;justify-content:center;gap:8px}
@@ -34,13 +35,13 @@ h1 svg{display:block;width:64px;height:64px;flex:none}
 .pick{position:relative;display:flex;align-items:center;flex:none;font:var(--text-label);text-transform:uppercase}.pick select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}.pick:focus-within{outline:3px solid var(--lit);outline-offset:3px}
 #wave{display:block;width:100%;height:clamp(120px,20vw,190px);touch-action:none;cursor:ew-resize}
 #source.over{outline:4px solid var(--lit)}
-.tabs{margin:16px 16px 12px}#tabs{flex:0 1 640px}
+.tabs{margin:16px 16px 12px;gap:28px}#tabs{flex:0 1 640px}#strip{flex:1}
 #controls{display:flex;flex-wrap:wrap;margin:0 16px}
 section{padding:14px 10px 12px;flex:1 1 calc(var(--c)*80px + 20px)}
 h2{font:var(--text-title);margin:0 0 12px 6px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:14px 2px}
 .m.wide{grid-column:span 2}.m{text-align:center;display:flex;flex-direction:column;align-items:center;white-space:nowrap}
-.dial{position:relative;width:64px;height:64px;touch-action:none;cursor:ns-resize;border-radius:4px}.dial svg{position:absolute;inset:0;width:100%;height:100%;fill:var(--tick)}.dial .on{fill:var(--signal)}
+.dial{position:relative;width:64px;height:64px;touch-action:none;cursor:ns-resize;border-radius:4px}.dial svg{position:absolute;inset:0;width:100%;height:100%;stroke:var(--tick);stroke-width:.9}.dial .on{stroke:var(--signal);stroke-width:1.8}
 .dial s,.dial span{position:absolute;inset:16%}.dial u{position:absolute;left:50%;top:4%;width:3px;height:36%;margin-left:-1.5px}
 .m i{font:var(--text-label);font-size:12px;margin-top:4px}
 .m b{font:var(--text-value)}.m.lk b{color:var(--signal)}
@@ -58,9 +59,9 @@ h2{font:var(--text-title);margin:0 0 12px 6px}
 #steps button{height:84px;padding:0;position:relative;font:var(--text-value);text-transform:none;overflow:hidden}
 #steps span{position:absolute;left:8px;top:7px}
 #steps em{position:absolute;left:50%;top:56%;width:40px;height:40px;margin:-20px;display:grid;place-items:center;font-style:normal;color:var(--on-signal);z-index:0}
-#steps em::before{content:'';position:absolute;inset:0;border-radius:50%;background:var(--tick);transform:scale(.24);z-index:-1}
-#steps .on em::before{background:var(--signal);transform:scale(var(--v))}
-#steps .other em::before{inset:14px;transform:none;background:none;border:2.5px solid var(--tick)}
+#steps em::before{content:'';position:absolute;inset:0;background:var(--tick);transform:rotate(45deg) scale(.2);z-index:-1}
+#steps .on em::before{background:var(--signal);transform:rotate(45deg) scale(var(--v))}
+#steps .other em::before{inset:15px;transform:rotate(45deg);background:none;border:1.5px solid var(--signal)}
 #steps small{position:absolute;left:7px;bottom:4px;font-size:12px;line-height:1;white-space:nowrap}
 #steps u{position:absolute;right:8px;top:9px;width:9px;height:9px;background:var(--signal)}
 #steps .out{opacity:.45}#steps .now em::before,#steps .now u{background:currentColor}#steps .now em::before{color:var(--chassis)}#steps .now.other em::before{background:none;border-color:var(--chassis)}#steps .now.on em{color:var(--ink)}
@@ -75,29 +76,30 @@ h2{font:var(--text-title);margin:0 0 12px 6px}
 #keys .p{font:var(--text-label);font-size:12px;line-height:1.2;display:flex;align-items:end;padding:8px;height:auto;white-space:normal;cursor:pointer}
 #keys.kit{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;overflow:visible}#keys .p.down{background:var(--signal);color:var(--on-signal)}
 #enable{position:absolute;inset:0;margin:auto;width:max-content;height:54px;background:var(--lit);color:var(--on-lit);padding:0 24px}
-#about{width:min(440px,calc(100vw - 32px));color:var(--ink);border:1px solid var(--line);padding:24px}#about::backdrop{background:#07090b99}
+#about{width:min(440px,calc(100vw - 32px));color:var(--ink);border:1px solid var(--line);padding:24px}#about::backdrop{background:#08080bcc}
 #maker{display:block;width:200px;height:24px;margin-bottom:18px}#about b{font:var(--text-title)}#about p{margin:12px 0}
 [hidden]{display:none!important}
 @media(min-width:900px){#steps button:nth-child(4n+1):not(:first-child){margin-left:6px}}
-@media(max-width:1060px){.modes{max-width:none;margin-left:16px;flex-basis:100%;padding-top:0}.preset{max-width:none}}
-@media(max-width:640px){header{padding-right:0}h1{flex:1 1 100%;border-bottom:1px solid var(--rule)}.preset{padding:10px 12px}.modes{margin:0 12px}.modes button{gap:6px;font-size:12px}
+@media(max-width:1060px){.modes{order:1;max-width:none;margin-left:16px;flex-basis:100%;padding-top:0}.preset{max-width:none}}
+@media(max-width:640px){header{padding-right:0;gap:0}h1{flex:1 1 calc(100% - 60px)}#infoBtn{margin-right:8px}.preset{order:1;flex-basis:100%;border-top:1px solid var(--rule);padding:10px 12px}#strip{display:none}.modes{margin:0 12px}.modes button{gap:6px;font-size:12px}
 #source{margin:12px;padding:12px}.tabs{margin:14px 12px 12px}.tabs .cap{padding:0 5px;font-size:12px;flex:1 1 auto;letter-spacing:-.04em}#controls{margin:0 12px}#seq{padding-inline:12px}.hint{margin-inline:12px}
-#steps{grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}#steps button{height:72px}#steps span{left:5px;top:5px}#steps em{width:34px;height:34px;margin:-17px}#steps .other em::before{inset:11px}#steps small{left:4px}#steps u{right:5px;top:6px;width:8px;height:8px}
+#steps{grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}#steps button{height:72px}#steps span{left:5px;top:5px}#steps em{width:34px;height:34px;margin:-17px}#steps .other em::before{inset:12px}#steps small{left:4px}#steps u{right:5px;top:6px;width:8px;height:8px}
 .bar .pages{flex-basis:100%}.bar>button{flex:1}.dock>div{grid-template-columns:52px minmax(0,1fr) 44px}.dock .nokeys{grid-template-columns:52px minmax(0,1fr)}#keys.kit{grid-template-columns:repeat(4,minmax(0,1fr));height:116px}.head .cap{padding:0 10px}}
 </style>
 </head>
 <body>
+<div id="panel" class="gd">
 <header>
   <h1><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="var(--signal)" d="M0 0h64v64H0z"/><path fill="var(--on-signal)" d="M16 16h32v32H16z"/></svg><span>TONEWORK</span></h1>
-  <button id="infoBtn" class="cap round" aria-label="About Tonework"><svg width="16" height="18" viewBox="0 0 16 18"><circle cx="7.500" cy="3" r="2.200"/><path d="M4 7h5.500v7H12v2.500H3.500V14h3V9.500H4z"/></svg></button>
-  <div class="preset"><button id="prev" class="cap" aria-label="Previous preset"><svg width="14" height="14"><path d="M11 1v12L2 7z"/></svg></button><span class="select"><select id="preset" class="cap" aria-label="Preset"></select></span><button id="next" class="cap" aria-label="Next preset"><svg width="14" height="14"><path d="M3 1v12l9-6z"/></svg></button></div>
+  <div class="preset"><button id="prev" class="cap gd-button" aria-label="Previous preset"><svg width="14" height="14"><path d="M11 1v12L2 7z"/></svg></button><span class="select"><select id="preset" class="cap gd-button" aria-label="Preset"></select></span><button id="next" class="cap gd-button" aria-label="Next preset"><svg width="14" height="14"><path d="M3 1v12l9-6z"/></svg></button></div>
   <div class="seg modes" id="modes" role="group" aria-label="Source"></div>
+  <button id="infoBtn" class="quiet" aria-label="About Tonework"><svg width="11" height="13" viewBox="0 0 16 18"><circle cx="7.500" cy="3" r="2.200"/><path d="M4 7h5.500v7H12v2.500H3.500V14h3V9.500H4z"/></svg></button>
 </header>
 <main>
-  <div id="source" class="screen">
-    <div class="head"><div class="name"><canvas id="title" aria-hidden="true"></canvas><span id="info"></span></div><label class="pick cap">Sounds<select id="factory" aria-label="Sound"></select></label><button id="load" class="cap">Load</button></div>
-    <canvas id="wave" aria-label="Waveform"></canvas>
-    <button id="enable" class="cap">Enable sound</button>
+  <div id="source" class="screen gd-screen">
+    <div class="head"><div class="name"><canvas id="title" aria-hidden="true"></canvas><span id="info"></span></div><label class="pick cap gd-button">Sounds<select id="factory" aria-label="Sound"></select></label><button id="load" class="cap gd-button">Load</button></div>
+    <canvas id="wave" class="gd-print" aria-label="Waveform"></canvas>
+    <button id="enable" class="cap gd-button">Enable sound</button>
     <input type="file" id="files" accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.flac" multiple hidden>
   </div>
   <div id="seq">
@@ -105,18 +107,20 @@ h2{font:var(--text-title);margin:0 0 12px 6px}
     <div class="bar" id="bar"></div>
     <div id="steps"></div>
   </div>
-  <div class="row tabs"><div class="seg" id="tabs" role="tablist"></div></div>
+  <div class="row tabs"><div class="seg" id="tabs" role="group" aria-label="Page"></div><div id="strip" class="gd-print"></div></div>
   <div id="controls"></div>
   <p class="hint">Tap a step to turn it on, and hold it to edit it: while a step is being edited, any control you move changes only on that step. Double-tap a control to reset it. Your audio stays on this device and is not kept when you close the page; your settings are.</p>
 </main>
+</div>
 <dialog id="about" aria-label="About Tonework">
   <canvas id="maker" role="img" aria-label="Groovedaal"></canvas>
-  <b>TONEWORK 0.4.0</b>
+  <b>TONEWORK 0.5.0</b>
   <p>Acoustic sounds: public domain recordings (CC0) from the Versilian Community Sample Library and VSCO 2 Community Edition.</p>
   <p>Typeface: FifteenTwenty by Stewart C. Russell (CC0).<br>Built with JUCE.</p>
-  <button id="aboutClose" class="cap">Close</button>
+  <button id="aboutClose" class="cap gd-button">Close</button>
 </dialog>
-<div class="dock"><div><button id="play" class="cap primary" aria-label="Play the pattern"></button><div id="keys"></div><div id="octs"><button id="octUp" class="cap" aria-label="Octave up">+</button><button id="octDown" class="cap" aria-label="Octave down">-</button></div></div></div>
+<div class="dock gd"><div><button id="play" class="cap gd-button primary" aria-label="Play the pattern"></button><div id="keys"></div><div id="octs"><button id="octUp" class="cap gd-button" aria-label="Octave up">+</button><button id="octDown" class="cap gd-button" aria-label="Octave down">-</button></div></div></div>
+<script src="halftone.js"></script>
 <script src="data.js"></script>
 <script src="engine.js"></script>
 <script src="core.js"></script>
